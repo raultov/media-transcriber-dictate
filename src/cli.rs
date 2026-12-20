@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::draft;
 use crate::error::{DictateError, Exit};
 use crate::transcribe::{self, Outcome, Request};
 
@@ -34,6 +35,19 @@ pub enum Command {
     /// interface.
     #[command(hide = true)]
     Transcribe(TranscribeArgs),
+    /// Append the text in TEXT_FILE to the prompt draft in DRAFT, standing in
+    /// for the editor a client opens with `VISUAL`. Used by the client
+    /// plugins: not a stable interface.
+    #[command(hide = true)]
+    Insert(InsertArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct InsertArgs {
+    /// File holding the text to insert; deleted once it is inserted
+    pub text_file: PathBuf,
+    /// The draft, as the client hands it to its editor
+    pub draft: PathBuf,
 }
 
 #[derive(Args, Debug)]
@@ -79,6 +93,9 @@ pub fn run(cli: Cli) -> ExitCode {
     }
     let result = match cli.command {
         Command::Transcribe(args) => transcribe_command(&args),
+        Command::Insert(args) => {
+            draft::insert_file(&args.text_file, &args.draft).map(|()| Exit::Success)
+        }
     };
     match result {
         Ok(exit) => exit.into(),
@@ -164,13 +181,31 @@ mod tests {
     fn test_transcribe_defaults() {
         let cli = Cli::try_parse_from(["media-dictate", "transcribe", "clip.wav"]).unwrap();
         assert!(!cli.native_logs);
-        let Command::Transcribe(args) = cli.command;
+        let Command::Transcribe(args) = cli.command else {
+            panic!("expected the transcribe command");
+        };
         assert_eq!(args.wav, PathBuf::from("clip.wav"));
         assert_eq!(args.language, "auto");
         assert_eq!(args.model, "base");
         assert!(!args.no_vad && !args.no_gpu);
         assert_eq!(args.prompt, None);
         assert_eq!(args.output, Output::Text);
+    }
+
+    #[test]
+    fn test_insert_arguments_and_visibility() {
+        let cli =
+            Cli::try_parse_from(["media-dictate", "insert", "text.txt", "/tmp/1.md"]).unwrap();
+        let Command::Insert(args) = cli.command else {
+            panic!("expected the insert command");
+        };
+        assert_eq!(args.text_file, PathBuf::from("text.txt"));
+        assert_eq!(args.draft, PathBuf::from("/tmp/1.md"));
+        let help = Cli::command().render_long_help().to_string();
+        assert!(
+            !help.lines().any(|l| l.trim_start().starts_with("insert")),
+            "{help}"
+        );
     }
 
     #[test]

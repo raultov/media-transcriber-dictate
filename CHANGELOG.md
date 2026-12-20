@@ -8,6 +8,15 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- OpenCode plugin (`plugins/opencode`, proof of concept): `<leader>d`,
+  the palette or `/dictate` start recording; `<leader>d` or Enter stop, Esc
+  cancels; a fixed text is appended to the draft without sending it. Refused
+  in shell mode. `scripts/check_opencode.py` checks 16 scenarios in an
+  isolated OpenCode through tmux.
+- Hidden `insert <text file> <draft>` command: stands in for the editor a
+  client opens with `VISUAL`, appending the text to the draft byte for byte
+  and deleting the text file.
+
 - `media-dictate` binary. Its only command so far is a hidden diagnostic,
   `transcribe <wav>`, which transcribes a 16 kHz mono 16-bit WAV file with
   media-transcriber-core and writes the text or one JSON object to stdout.

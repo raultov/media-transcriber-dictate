@@ -113,6 +113,39 @@ fn whisper_cpp_logs_stay_off_stderr_unless_asked() {
 }
 
 #[test]
+fn insert_appends_to_the_draft_like_an_editor() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let (text, draft) = (dir.path().join("text.txt"), dir.path().join("1.md"));
+    std::fs::write(&text, "el componente de React\n").expect("write the text");
+    std::fs::write(&draft, "Revisa").expect("write the draft");
+    let output = dictate(&["insert", text.to_str().unwrap(), draft.to_str().unwrap()]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&draft).expect("read the draft"),
+        "Revisa el componente de React"
+    );
+    assert!(!text.exists(), "the dictated text must not stay on disk");
+}
+
+#[test]
+fn insert_without_text_fails_and_keeps_the_draft() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let draft = dir.path().join("1.md");
+    std::fs::write(&draft, "Revisa").expect("write the draft");
+    let missing = dir.path().join("missing.txt");
+    let output = dictate(&["insert", missing.to_str().unwrap(), draft.to_str().unwrap()]);
+    assert_fails(&output, 4, "Cannot read the text to insert");
+    assert_eq!(
+        std::fs::read_to_string(&draft).expect("read the draft"),
+        "Revisa"
+    );
+}
+
+#[test]
 fn unknown_model_name_exits_4() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let wav = dir.path().join("clip.wav");
