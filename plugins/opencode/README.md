@@ -20,7 +20,8 @@ again.
 
 By hand:
 
-1. Install `media-dictate`: `brew install raultov/tap/media-transcriber-dictate`,
+1. Install `media-dictate`: `brew install raultov/tap/media-transcriber-dictate`
+   (on Homebrew 7, first `brew trust --formula raultov/tap/media-transcriber-dictate`),
    `npm install -g @raultov/media-transcriber-dictate`, or another way from
    the [main README](https://github.com/raultov/media-transcriber-dictate#install).
 2. Run `media-dictate doctor`, and `media-dictate models download base` if it

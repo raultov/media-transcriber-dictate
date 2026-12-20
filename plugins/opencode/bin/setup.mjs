@@ -43,29 +43,50 @@ const HELP = `Usage: npx ${PACKAGE} [setup | remove] [--yes]
  */
 
 /**
- * @typedef {object} Install
+ * @typedef {object} Step
  * @property {string} program
  * @property {string[]} args
  */
 
 /**
- * How to install media-dictate with a package manager on this machine.
+ * Whether this Homebrew only loads formulae from taps the user trusts, as
+ * Homebrew 7 does.
+ *
+ * @param {string} brew
+ * @param {Deps} deps
+ */
+function brewTrusts(brew, deps) {
+  try {
+    return deps.run(brew, ["trust", "--help"], true).code === 0
+  } catch {
+    return false
+  }
+}
+
+/**
+ * How to install media-dictate with a package manager on this machine: the
+ * commands, in order.
  *
  * @param {Deps} deps
- * @returns {Install | undefined}
+ * @returns {Step[] | undefined}
  */
 function installer(deps) {
   const brew = deps.which("brew")
-  if (brew) return { program: brew, args: ["install", FORMULA] }
+  if (brew) {
+    const trust = { program: brew, args: ["trust", "--formula", FORMULA] }
+    const install = { program: brew, args: ["install", FORMULA] }
+    return brewTrusts(brew, deps) ? [trust, install] : [install]
+  }
   const npm = deps.which("npm")
-  if (npm) return { program: npm, args: ["install", "-g", BINARY_PACKAGE] }
+  if (npm) return [{ program: npm, args: ["install", "-g", BINARY_PACKAGE] }]
   return undefined
 }
 
 /**
- * @param {Install} install
+ * @param {Step[]} steps
  */
-const commandLine = (install) => [install.program.split(/[\\/]/).pop(), ...install.args].join(" ")
+const commandLine = (steps) =>
+  steps.map((step) => [step.program.split(/[\\/]/).pop(), ...step.args].join(" ")).join(" && ")
 
 /**
  * @param {string} binary
@@ -130,7 +151,7 @@ async function ensureBinary(yes, deps) {
     deps.out("Install it, then run this again.")
     return false
   }
-  if (deps.run(install.program, install.args).code !== 0) {
+  if (install.some((step) => deps.run(step.program, step.args).code !== 0)) {
     deps.out("The installation failed; see above.")
     return false
   }

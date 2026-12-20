@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [0.1.1] - unreleased
+
+### Fixed
+
+- `npx @raultov/opencode-media-dictate` installs with Homebrew 7, which only
+  loads formulae from trusted taps: it trusts the
+  `raultov/tap/media-transcriber-dictate` formula first, and shows that in
+  the command it asks about.
+- The plugin's GitHub releases are no longer marked as the latest, which
+  made `releases/latest/download` miss the binary's installers.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

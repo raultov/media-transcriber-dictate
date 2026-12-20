@@ -15,6 +15,8 @@ interface Machine {
   answer?: boolean
   /** `opencode plugin list` times out. */
   listHangs?: boolean
+  /** Homebrew only loads formulae from trusted taps, as Homebrew 7 does. */
+  brewTrust?: boolean
 }
 
 /** A fake machine, and what the command did on it. */
@@ -45,6 +47,7 @@ function fake(machine: Partial<Machine> = {}) {
     run: (program: string, args: string[]) => {
       const command = [program.split("/").pop(), ...args].join(" ")
       ran.push(command)
+      if (args[0] === "trust" && args[1] === "--help") return { code: state.brewTrust ? 0 : 1, stdout: "" }
       if (args[0] === "--version") {
         if (!state.installed) throw new Error("ENOENT")
         return { code: 0, stdout: "media-dictate 0.1.0\n" }
@@ -71,7 +74,7 @@ function fake(machine: Partial<Machine> = {}) {
 
 /** What changed the machine: not the lookups. */
 const changes = (ran: string[]) =>
-  ran.filter((c) => !c.includes("--version") && !c.includes("doctor") && !c.endsWith("plugin list"))
+  ran.filter((c) => !/--version|--help|doctor|plugin list$/.test(c))
 
 describe("setup", () => {
   test("a ready machine only gets the plugin added, after asking", async () => {
@@ -96,6 +99,16 @@ describe("setup", () => {
     const npm = fake({ installed: false, answer: true, programs: { npm: "/usr/bin/npm", opencode: "/usr/bin/opencode" } })
     assert.equal(await main([], npm.deps), 0)
     assert.equal(changes(npm.ran)[0], "npm install -g @raultov/media-transcriber-dictate")
+  })
+
+  test("a Homebrew that wants trusted taps trusts the formula first, and says so", async () => {
+    const machine = fake({ installed: false, answer: true, brewTrust: true, programs: { brew: "/usr/bin/brew" } })
+    assert.equal(await main([], machine.deps), 0)
+    assert.deepEqual(changes(machine.ran).slice(0, 2), [
+      "brew trust --formula raultov/tap/media-transcriber-dictate",
+      "brew install raultov/tap/media-transcriber-dictate",
+    ])
+    assert.match(machine.lines.join("\n"), /brew trust --formula .* && brew install/)
   })
 
   test("without a package manager it says how to install, and stops", async () => {

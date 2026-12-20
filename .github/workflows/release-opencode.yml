@@ -48,7 +48,9 @@ jobs:
         run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Never the latest release: releases/latest/download serves the binary's
+      # installers, which only the binary's releases hold.
       - name: GitHub release
-        run: gh release create "$GITHUB_REF_NAME" --title "@raultov/opencode-media-dictate ${GITHUB_REF_NAME#opencode-v}" --notes-file "$RUNNER_TEMP/notes.md"
+        run: gh release create "$GITHUB_REF_NAME" --latest=false --title "@raultov/opencode-media-dictate ${GITHUB_REF_NAME#opencode-v}" --notes-file "$RUNNER_TEMP/notes.md"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

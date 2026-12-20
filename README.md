@@ -39,7 +39,8 @@ TypeScript only.
 npx @raultov/opencode-media-dictate
 ```
 
-It installs `media-dictate` if it is missing (with Homebrew, else npm),
+It installs `media-dictate` if it is missing (with Homebrew, trusting the
+formula first on Homebrew 7, else npm),
 downloads the `base` Whisper model if no model is installed, and adds the
 plugin to OpenCode with `opencode plugin add`. It shows and asks before each
 step; `--yes` skips the questions, and `npx @raultov/opencode-media-dictate
@@ -53,7 +54,7 @@ Paste this into your coding agent (OpenCode, Claude Code, Codex CLI, ...):
 Install media-dictate, local dictation for terminal coding agents, on this machine.
 
 1. Install the binary with the first method that works on this OS:
-   - Homebrew available (macOS/Linux): brew install raultov/tap/media-transcriber-dictate
+   - Homebrew available (macOS/Linux): brew trust --formula raultov/tap/media-transcriber-dictate (Homebrew 7 and later; skip if `brew trust` does not exist), then brew install raultov/tap/media-transcriber-dictate
    - Node.js >= 14 available (any OS): npm install -g @raultov/media-transcriber-dictate
    - macOS/Linux fallback: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/raultov/media-transcriber-dictate/releases/latest/download/media-transcriber-dictate-installer.sh | sh
    - Windows fallback: powershell -ExecutionPolicy Bypass -c "irm https://github.com/raultov/media-transcriber-dictate/releases/latest/download/media-transcriber-dictate-installer.ps1 | iex"
@@ -68,8 +69,12 @@ Install media-dictate, local dictation for terminal coding agents, on this machi
 **1. Homebrew**, Apple Silicon and Intel:
 
 ```bash
+brew trust --formula raultov/tap/media-transcriber-dictate   # once, on Homebrew 7 and later
 brew install raultov/tap/media-transcriber-dictate
 ```
+
+Homebrew 7 only loads formulae from taps you trust; `brew trust raultov/tap`
+trusts the whole tap instead.
 
 **2. npm / npx** (Node.js >= 14):
 
@@ -108,7 +113,8 @@ npm install -g @raultov/media-transcriber-dictate
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/raultov/media-transcriber-dictate/releases/latest/download/media-transcriber-dictate-installer.sh | sh
 ```
 
-**3. Homebrew (Linuxbrew)**: `brew install raultov/tap/media-transcriber-dictate`.
+**3. Homebrew (Linuxbrew)**: `brew trust --formula raultov/tap/media-transcriber-dictate`
+on Homebrew 7 and later, then `brew install raultov/tap/media-transcriber-dictate`.
 
 **4. Cargo**, which needs the ALSA headers to build (`sudo apt install
 libasound2-dev` on Debian and Ubuntu, `sudo dnf install alsa-lib-devel` on
