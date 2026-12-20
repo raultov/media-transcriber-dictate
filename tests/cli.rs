@@ -79,6 +79,39 @@ fn missing_model_exits_3() {
     assert_fails(&output, 3, "No Whisper model at");
 }
 
+/// Lines whisper.cpp or ggml wrote, which start with their function names.
+fn native_lines(output: &Output) -> usize {
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .filter(|line| line.starts_with("whisper_") || line.starts_with("ggml_"))
+        .count()
+}
+
+#[test]
+fn whisper_cpp_logs_stay_off_stderr_unless_asked() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let wav = dir.path().join("clip.wav");
+    write_wav(&wav, 16_000, 1);
+    // A file that is not a model: whisper.cpp logs while it tries to load it.
+    let model = dir.path().join("ggml-bogus.bin");
+    std::fs::write(&model, b"not a ggml model").expect("write the bogus model");
+    let args = [
+        "transcribe",
+        wav.to_str().unwrap(),
+        "--model",
+        model.to_str().unwrap(),
+        "--no-gpu",
+    ];
+
+    let quiet = dictate(&args);
+    assert_fails(&quiet, 3, "Failed to load model at");
+    assert_eq!(native_lines(&quiet), 0, "{quiet:?}");
+
+    let verbose = dictate(&[&args[..], &["--native-logs"]].concat());
+    assert_eq!(verbose.status.code(), Some(3), "{verbose:?}");
+    assert!(native_lines(&verbose) > 0, "{verbose:?}");
+}
+
 #[test]
 fn unknown_model_name_exits_4() {
     let dir = tempfile::tempdir().expect("temporary directory");
