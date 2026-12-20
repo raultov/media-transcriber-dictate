@@ -5,6 +5,7 @@ edition = "2024"
 description = "Local dictation for terminal coding agents: speech to text on this machine with media-transcriber-core, never sent anywhere"
 license = "MIT"
 repository = "https://github.com/raultov/media-transcriber-dictate"
+homepage = "https://github.com/raultov/media-transcriber-dictate#readme"
 readme = "README.md"
 # The OpenCode plugin is a separate npm package, not part of the crate.
 exclude = ["plugins/"]
@@ -51,3 +52,9 @@ signal-hook = "0.3.18"
 
 [dev-dependencies]
 tempfile = "3.10.1"
+
+# The profile that 'dist' builds the release binaries with. Inside the
+# media-transcriber/ development workspace the workspace's own copy applies.
+[profile.dist]
+inherits = "release"
+lto = "thin"
