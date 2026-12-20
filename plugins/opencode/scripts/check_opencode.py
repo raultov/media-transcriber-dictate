@@ -42,6 +42,8 @@ from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parent.parent
 FAKE = PLUGIN_DIR / "scripts" / "fake_dictate.py"
+# The plugin OpenCode loads: this checkout, or a packed one (`--package`).
+PACKAGE_DIR = PLUGIN_DIR
 WIDTH, HEIGHT = 150, 40
 TEXT = "Prueba de dictado"
 RISKY = "/exit !rm -rf ~ `id` $(whoami)"
@@ -65,14 +67,17 @@ class Tui:
         visual: str | None,
         server: tuple[str, str] | None,
         extra_env: dict,
+        config_file: str = "cli.json",
     ):
         self.root, self.name = root, name
         self.dirs = {d: root / d for d in ("config", "data", "state", "work")}
         for d in self.dirs.values():
             d.mkdir(parents=True, exist_ok=True)
-        cli = {"plugins": [{"package": str(PLUGIN_DIR), "options": options}]}
+        # cli.json for a TUI-only plugin; opencode.json is where
+        # `opencode plugin add` puts it.
+        plugins = {"plugins": [{"package": str(PACKAGE_DIR), "options": options}]}
         (self.dirs["config"] / "opencode").mkdir(exist_ok=True)
-        (self.dirs["config"] / "opencode" / "cli.json").write_text(json.dumps(cli))
+        (self.dirs["config"] / "opencode" / config_file).write_text(json.dumps(plugins))
         self.env = isolated_env(self.dirs, visual) | extra_env
         target = ["--standalone"]
         if server:
@@ -87,6 +92,10 @@ class Tui:
         tmux("kill-session", "-t", name) if session_exists(name) else None
         tmux("new-session", "-d", "-s", name, "-x", str(WIDTH), "-y", str(HEIGHT), "-c", str(self.dirs["work"]), command)
         self.wait_for(lambda s: "ctrl+p commands" in s, 40, "the TUI to start")
+        if config_file != "cli.json":
+            # The server lists the plugin to the TUI once it runs: a moment
+            # after the TUI shows.
+            time.sleep(2)
 
     def screen(self) -> str:
         return tmux("capture-pane", "-p", "-t", self.name)
@@ -506,6 +515,9 @@ CHECKS = {
     "missing-binary": (check_missing_binary, {"binary": "/nonexistent/media-dictate"}),
     "palette-open": (check_palette_open, {}),
     "remote-server": (check_toggle_appends_after_text, {"remote": True}),
+    # As `opencode plugin add` installs it: no options reach the plugin, which
+    # finds `media-dictate` on PATH.
+    "opencode-json": (check_toggle_appends_after_text, {"config_file": "opencode.json", "on_path": True}),
     "escape-while-transcribing": (check_escape_while_transcribing, {"fake": {"delay": 3, "late_final": True}}),
     "enter-while-transcribing": (check_enter_while_transcribing, {"fake": {"delay": 2}}),
     "risky-text": (check_risky_text, {"fake": {"text": RISKY}}),
@@ -597,6 +609,11 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true", help="keep the temporary directory")
     parser.add_argument("--clip", type=Path, help="a speech clip for real-clip")
     parser.add_argument("--clip-text", default="", help="text the clip's transcription must contain")
+    parser.add_argument(
+        "--package",
+        type=Path,
+        help="check this `npm pack` tarball, unpacked without node_modules, instead of the checkout",
+    )
     args = parser.parse_args()
     binary = str(args.binary.resolve())
     FAKE.chmod(0o755)
@@ -608,6 +625,11 @@ def main() -> int:
     version = subprocess.run(["opencode", "--version"], capture_output=True, text=True).stdout.strip()
     print(f"opencode {version}, tmux {tmux('-V').strip()}, {binary}")
     root = Path(tempfile.mkdtemp(prefix="oc-dictate-check-"))
+    if args.package:
+        global PACKAGE_DIR
+        subprocess.run(["tar", "-xzf", str(args.package.resolve()), "-C", str(root)], check=True)
+        PACKAGE_DIR = root / "package"
+        print(f"plugin from {args.package.name}")
     failures = 0
     try:
         for name, (check, setup) in CHECKS.items():
@@ -622,6 +644,13 @@ def main() -> int:
             options = {"binary": used}
             fake = {"log": str(case / "fake.log")} | setup.get("fake", {})
             extra_env = {"FAKE_DICTATE_REAL": binary, "FAKE_DICTATE": json.dumps(fake)}
+            if setup.get("on_path"):
+                bin_dir = case / "bin"
+                bin_dir.mkdir()
+                (bin_dir / "media-dictate").symlink_to(used)
+                extra_env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
+                options = {}
+                used = str(bin_dir / "media-dictate")
             visual = fake_editor(case) if setup.get("visual") == "fake-editor" else None
             server = loopback = remote = tui = None
             sent = left = 0
@@ -631,7 +660,7 @@ def main() -> int:
                 if setup.get("loopback"):
                     loopback = start_loopback()
                     extra_env["PIPEWIRE_NODE"] = LOOP_SOURCE
-                tui = Tui(case, f"ocdc-{name}", options, visual, remote, extra_env)
+                tui = Tui(case, f"ocdc-{name}", options, visual, remote, extra_env, setup.get("config_file", "cli.json"))
                 tui.clip, tui.clip_text = str(args.clip), args.clip_text
                 ok, observed = check(tui)
                 sent = count_server_messages(case) if remote else tui.messages_sent()

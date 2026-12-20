@@ -56,6 +56,16 @@ committing.
 
 ## Releasing
 
-Never push to `main` or publish to crates.io without explicit permission
-from the human. Work on a branch. Bump `version` in `Cargo.toml`, close the
-`CHANGELOG.md` section and `make check` before tagging.
+Never push to `main`, push a release tag, or publish to crates.io or npm
+without explicit permission from the human. Work on a branch.
+
+- **Binary:** bump `version` in `Cargo.toml`, date the `CHANGELOG.md` section
+  and `make check`, then tag `vX.Y.Z`. `release.yml` (dist) publishes the
+  GitHub Release, npm and Homebrew. `dist-workspace.toml` keeps
+  `allow-dirty = ["ci"]` because `release.yml` is hand-edited (v-only tag
+  trigger, `preflight`, `gates`): regenerate it with dist in a copy outside
+  the workspace and reapply those edits. Then `cargo publish` by hand.
+- **OpenCode plugin:** bump `plugins/opencode/package.json` and date its
+  `CHANGELOG.md` section, run its typecheck, tests and
+  `scripts/check_opencode.py --package` on an `npm pack` tarball, then tag
+  `opencode-vX.Y.Z`; `release-opencode.yml` publishes it to npm.

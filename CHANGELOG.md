@@ -8,6 +8,16 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- Distribution with dist, as media-transcriber-mcp: archives for Linux
+  (x86_64, aarch64), macOS (Apple Silicon, Intel) and Windows, shell and
+  PowerShell installers, the npm package `@raultov/media-transcriber-dictate`
+  and the Homebrew formula `raultov/tap/media-transcriber-dictate`, on `vX.Y.Z`
+  tags, after a preflight of the tag and CHANGELOG and every quality gate.
+- The OpenCode plugin is published on npm as `@raultov/opencode-media-dictate`,
+  on `opencode-vX.Y.Z` tags. `opencode plugin add` installs it, and
+  `npx @raultov/opencode-media-dictate` installs the binary, a model and the
+  plugin in one go. It finds `media-dictate` on its own when OpenCode gives it
+  no options.
 - Hidden `serve` command: dictation for a client plugin, as JSON lines on
   stdin and stdout (protocol version 1, `docs/serve-protocol.md`). It opens
   the microphone only on `start`, loads the model while recording on a

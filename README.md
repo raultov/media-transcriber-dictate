@@ -7,11 +7,9 @@ The audio never leaves the computer: it is decoded locally with
 the same Whisper engine as
 [media-transcriber-mcp](https://github.com/raultov/media-transcriber-mcp).
 
-> **Status: in development.** `media-dictate` records from the microphone
-> and writes what was said, in a terminal or for another program, and the
-> OpenCode plugin in [`plugins/opencode`](plugins/opencode) dictates into the
-> prompt. Checked on Ubuntu 26.04; not published yet. OpenCode comes first;
-> Claude Code follows with the same binary.
+> **Status: early.** Checked on Ubuntu 26.04 with OpenCode 2.6.6; macOS and
+> Windows builds are published but not yet checked by hand. OpenCode comes
+> first; Claude Code follows with the same binary.
 
 ## Why
 
@@ -22,13 +20,136 @@ works with any of them, offline.
 
 ## Install
 
+Two pieces: `media-dictate`, the binary that records and transcribes, and
+the OpenCode plugin that drives it. Every method below installs the same
+pre-compiled binary, published on each
+[GitHub Release](https://github.com/raultov/media-transcriber-dictate/releases);
+a Rust toolchain is only needed for the Cargo and source routes. The npm
+package of the binary is a small wrapper whose `postinstall` fetches it for
+your platform from GitHub Releases. The plugin is a separate npm package,
+TypeScript only.
+
+> ⚠️ **Always use the scoped npm names** `@raultov/media-transcriber-dictate`
+> and `@raultov/opencode-media-dictate`: scoped names cannot be squatted by a
+> third party.
+
+### OpenCode in one command
+
 ```bash
-cargo install --path . --locked     # installs `media-dictate`
+npx @raultov/opencode-media-dictate
 ```
 
-On Linux, building needs the ALSA headers: `sudo apt install libasound2-dev`
-on Debian and Ubuntu, `sudo dnf install alsa-lib-devel` on Fedora. macOS and
-Windows need nothing extra.
+It installs `media-dictate` if it is missing (with Homebrew, else npm),
+downloads the `base` Whisper model if no model is installed, and adds the
+plugin to OpenCode with `opencode plugin add`. It shows and asks before each
+step; `--yes` skips the questions, and `npx @raultov/opencode-media-dictate
+remove` takes the plugin out again. Then press `Ctrl+X` `D` in OpenCode.
+
+### One-prompt install (any AI agent)
+
+Paste this into your coding agent (OpenCode, Claude Code, Codex CLI, ...):
+
+```
+Install media-dictate, local dictation for terminal coding agents, on this machine.
+
+1. Install the binary with the first method that works on this OS:
+   - Homebrew available (macOS/Linux): brew install raultov/tap/media-transcriber-dictate
+   - Node.js >= 14 available (any OS): npm install -g @raultov/media-transcriber-dictate
+   - macOS/Linux fallback: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/raultov/media-transcriber-dictate/releases/latest/download/media-transcriber-dictate-installer.sh | sh
+   - Windows fallback: powershell -ExecutionPolicy Bypass -c "irm https://github.com/raultov/media-transcriber-dictate/releases/latest/download/media-transcriber-dictate-installer.ps1 | iex"
+   Verify with: media-dictate --version (add the install directory to PATH if it is not found).
+2. Run media-dictate doctor. If it says the model is missing, run: media-dictate models download base
+3. If OpenCode is installed, run: opencode plugin add @raultov/opencode-media-dictate
+4. Report what you installed, and tell me to press Ctrl+X then D in OpenCode to dictate.
+```
+
+### macOS
+
+**1. Homebrew**, Apple Silicon and Intel:
+
+```bash
+brew install raultov/tap/media-transcriber-dictate
+```
+
+**2. npm / npx** (Node.js >= 14):
+
+```bash
+npm install -g @raultov/media-transcriber-dictate   # installs the `media-dictate` command
+npx -y @raultov/media-transcriber-dictate doctor    # ...or run it once, nothing to install
+```
+
+**3. Shell installer**, into `~/.cargo/bin`:
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/raultov/media-transcriber-dictate/releases/latest/download/media-transcriber-dictate-installer.sh | sh
+```
+
+**4. Cargo**: `cargo install media-transcriber-dictate --locked`.
+
+**5. Manual download**: the `aarch64-apple-darwin` or `x86_64-apple-darwin`
+`.tar.xz` archive from the
+[Releases](https://github.com/raultov/media-transcriber-dictate/releases)
+page.
+
+The first recording asks for access to the microphone for your terminal
+app (System Settings → Privacy & Security → Microphone).
+
+### Linux
+
+**1. npm / npx** (Node.js >= 14):
+
+```bash
+npm install -g @raultov/media-transcriber-dictate
+```
+
+**2. Shell installer**, into `~/.cargo/bin`:
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/raultov/media-transcriber-dictate/releases/latest/download/media-transcriber-dictate-installer.sh | sh
+```
+
+**3. Homebrew (Linuxbrew)**: `brew install raultov/tap/media-transcriber-dictate`.
+
+**4. Cargo**, which needs the ALSA headers to build (`sudo apt install
+libasound2-dev` on Debian and Ubuntu, `sudo dnf install alsa-lib-devel` on
+Fedora): `cargo install media-transcriber-dictate --locked`.
+
+**5. Manual download**: the `x86_64-unknown-linux-gnu` or
+`aarch64-unknown-linux-gnu` `.tar.xz` archive from the
+[Releases](https://github.com/raultov/media-transcriber-dictate/releases)
+page.
+
+The binaries need glibc >= 2.35 (Ubuntu 22.04+, Debian 12+, Fedora 36+) and
+the ALSA library, which every desktop distribution ships; PipeWire and
+PulseAudio work through it.
+
+### Windows
+
+**1. PowerShell installer**, into `%USERPROFILE%\.cargo\bin`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/raultov/media-transcriber-dictate/releases/latest/download/media-transcriber-dictate-installer.ps1 | iex"
+```
+
+**2. npm / npx** (Node.js >= 14): `npm install -g @raultov/media-transcriber-dictate`.
+
+**3. Cargo**: `cargo install media-transcriber-dictate --locked`.
+
+**4. Manual download**: the `x86_64-pc-windows-msvc` `.zip` archive from the
+[Releases](https://github.com/raultov/media-transcriber-dictate/releases)
+page.
+
+The OpenCode plugin starts the `.exe` without a shell: prefer the PowerShell
+installer or Cargo there, which put a real `media-dictate.exe` on your PATH.
+
+### From source
+
+```bash
+git clone https://github.com/raultov/media-transcriber-dictate && cd media-transcriber-dictate
+cargo install --path . --locked
+```
+
+### Then
 
 ```bash
 media-dictate doctor                  # is this machine ready to dictate?
@@ -146,7 +267,11 @@ not a stable interface.
 
 ## OpenCode
 
-[`plugins/opencode`](plugins/opencode) adds `<leader>d` to OpenCode: start
+```bash
+opencode plugin add @raultov/opencode-media-dictate   # or: npx @raultov/opencode-media-dictate
+```
+
+The plugin ([`plugins/opencode`](plugins/opencode)) adds `<leader>d` to OpenCode: start
 recording, stop with `<leader>d` or Enter, cancel with Esc. The footer shows
 `● REC` once the microphone is open. The text is appended to the draft
 through OpenCode's external editor, with `media-dictate insert` standing in
@@ -173,6 +298,23 @@ MT_E2E_CORPUS=../e2e-corpus MT_E2E_MODEL=~/.cache/media-transcriber-mcp/ggml-bas
 
 Locally this repository usually sits in a `media-transcriber/` Cargo
 workspace next to media-transcriber-core; see `AGENTS.md`.
+
+## Releasing
+
+The binary and the plugin are released apart:
+
+- **`vX.Y.Z`** runs `release.yml`. It checks the tag against `Cargo.toml` and
+  a dated `CHANGELOG.md` section (`preflight`), runs `make check` (`gates`),
+  then builds with [dist](https://github.com/axodotdev/cargo-dist) the
+  archives and the shell, PowerShell, npm and Homebrew installers for macOS,
+  Linux and Windows, publishes the GitHub Release,
+  `@raultov/media-transcriber-dictate` to npm and
+  `media-transcriber-dictate.rb` to `raultov/homebrew-tap`. It needs the
+  `NPM_TOKEN` and `HOMEBREW_TAP_TOKEN` repository secrets. crates.io is
+  published by hand: `cargo publish`.
+- **`opencode-vX.Y.Z`** runs `release-opencode.yml`: it checks the tag against
+  `plugins/opencode/package.json` and its `CHANGELOG.md`, typechecks, tests
+  and publishes `@raultov/opencode-media-dictate` to npm with provenance.
 
 ## License
 
