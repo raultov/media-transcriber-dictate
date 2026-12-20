@@ -153,3 +153,120 @@ fn unknown_model_name_exits_4() {
     let output = dictate(&["transcribe", wav.to_str().unwrap(), "--model", "huge"]);
     assert_fails(&output, 4, "Unknown model 'huge'");
 }
+
+/// Runs `media-dictate` with `home` as the home directory, so it reads the
+/// settings and models there, and with stdin closed.
+fn dictate_at(home: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_media-dictate"))
+        .args(args)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env_remove("XDG_CONFIG_HOME")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("media-dictate runs")
+}
+
+/// A home directory holding `settings` as the user's settings file.
+fn home_with_settings(settings: &str) -> tempfile::TempDir {
+    let home = tempfile::tempdir().expect("temporary directory");
+    let dir = home
+        .path()
+        .join(".config")
+        .join("media-transcriber-dictate");
+    std::fs::create_dir_all(&dir).expect("create the settings directory");
+    std::fs::write(dir.join("config.toml"), settings).expect("write the settings");
+    home
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn bad_settings_exit_4_before_the_microphone_opens() {
+    let home = home_with_settings("langauge = \"es\"\n");
+    let output = dictate_at(home.path(), &["record", "--seconds", "1"]);
+    assert_fails(&output, 4, "config.toml");
+    assert!(!stderr(&output).contains("Recording"), "{output:?}");
+}
+
+#[test]
+fn a_missing_model_exits_3_before_the_microphone_opens() {
+    let home = home_with_settings("model = \"small\"\n");
+    let output = dictate_at(home.path(), &["record", "--seconds", "1"]);
+    assert_fails(&output, 3, "media-dictate models download small");
+    assert!(!stderr(&output).contains("Recording"), "{output:?}");
+}
+
+#[test]
+fn the_diagnostic_transcribe_ignores_the_settings() {
+    // An invalid language in the settings would exit 4; the missing model
+    // is what fails.
+    let home = home_with_settings("language = \"zz9\"\n");
+    let wav = home.path().join("clip.wav");
+    write_wav(&wav, 16_000, 1);
+    let model = home.path().join("ggml-missing.bin");
+    let output = dictate_at(
+        home.path(),
+        &[
+            "transcribe",
+            wav.to_str().unwrap(),
+            "--model",
+            model.to_str().unwrap(),
+        ],
+    );
+    assert_fails(&output, 3, "No Whisper model at");
+}
+
+#[test]
+fn models_list_without_models_is_json_of_every_known_model() {
+    let home = tempfile::tempdir().expect("temporary directory");
+    let output = dictate_at(home.path(), &["models", "list", "--output", "json"]);
+    assert!(output.status.success(), "{output:?}");
+    let models: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("models list writes JSON");
+    let names: Vec<_> = models
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|m| (m["name"].as_str().unwrap(), m["state"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("base", "missing"),
+            ("small", "missing"),
+            ("medium", "missing"),
+            ("large-v3-turbo-q5_0", "missing"),
+            ("vad", "missing")
+        ]
+    );
+}
+
+#[test]
+fn downloading_an_unknown_model_exits_4() {
+    let home = tempfile::tempdir().expect("temporary directory");
+    let output = dictate_at(home.path(), &["models", "download", "huge"]);
+    assert_fails(&output, 4, "Unknown model 'huge'");
+}
+
+#[test]
+fn doctor_without_a_model_exits_3_with_a_json_report() {
+    let home = tempfile::tempdir().expect("temporary directory");
+    let output = dictate_at(home.path(), &["doctor", "--output", "json"]);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("doctor writes JSON");
+    assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(report["config_found"], false);
+    assert_eq!(report["model"]["wanted"], "base");
+    assert!(
+        report["model"]["problem"]
+            .as_str()
+            .unwrap()
+            .contains("models download base"),
+        "{report}"
+    );
+    assert_eq!(report["mic_test"], serde_json::Value::Null);
+}

@@ -21,6 +21,8 @@ pub enum Exit {
     NoSpeech = 6,
     /// The microphone could not record, or audio was lost while it did.
     CaptureFailed = 7,
+    /// The user cancelled the recording: nothing was written.
+    Cancelled = 8,
 }
 
 impl From<Exit> for std::process::ExitCode {
@@ -41,6 +43,9 @@ pub enum DictateError {
     Core(#[from] CoreError),
     #[error(transparent)]
     Capture(#[from] CaptureError),
+    /// `models download` failed; the message says why.
+    #[error("{0}")]
+    Download(String),
     #[error("Cannot write the output: {0}")]
     Output(#[from] std::io::Error),
 }
@@ -52,6 +57,7 @@ impl DictateError {
             Self::InvalidInput(_) => Exit::InvalidInput,
             Self::Core(e) => core_exit(e),
             Self::Capture(_) => Exit::CaptureFailed,
+            Self::Download(_) => Exit::Failure,
             Self::Output(_) => Exit::Failure,
         }
     }
@@ -86,6 +92,7 @@ mod tests {
             (Exit::InferenceFailed, 5),
             (Exit::NoSpeech, 6),
             (Exit::CaptureFailed, 7),
+            (Exit::Cancelled, 8),
         ];
         for (exit, code) in codes {
             assert_eq!(exit as u8, code, "{exit:?}");
@@ -132,5 +139,6 @@ mod tests {
             DictateError::Capture(CaptureError::Overrun).exit(),
             Exit::CaptureFailed
         );
+        assert_eq!(DictateError::Download("x".into()).exit(), Exit::Failure);
     }
 }

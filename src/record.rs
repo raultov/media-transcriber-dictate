@@ -1,23 +1,36 @@
-//! Records from the microphone until the user stops it, telling them on
-//! stderr while the microphone is open.
+//! Records from the microphone until the user stops or cancels it, telling
+//! them on stderr while the microphone is open.
 
-use std::io::BufRead as _;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use crate::audio::capture::{CaptureError, Captured, Limits, Recorder, Source};
 use crate::audio::mic::Microphone;
+use crate::keys::{Command, Keys};
 
 /// How often the wait checks whether the recording ended on its own.
 const TICK: Duration = Duration::from_millis(50);
+
+/// The longest recording by default, in seconds.
+pub const DEFAULT_MAX_SECONDS: u64 = 120;
+/// The longest recording that can be asked for, in seconds.
+pub const MAX_SECONDS: u64 = 600;
 
 /// When the recording stops, unless it reaches its limit first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
     /// When the user presses Enter, or stdin closes.
     Enter,
-    /// After exactly this long.
+    /// After exactly this long, or sooner on Enter in a terminal.
     After(Duration),
+}
+
+/// How a recording ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Recording {
+    Done(Captured),
+    /// The user cancelled: the audio was discarded.
+    Cancelled,
 }
 
 /// Records from the default input, or the one `device` names.
@@ -25,21 +38,23 @@ pub fn record(
     device: Option<String>,
     stop: Stop,
     limits: Limits,
-) -> Result<Captured, CaptureError> {
+) -> Result<Recording, CaptureError> {
     record_from(
         move || Microphone::open(device.as_deref()),
         stop,
         limits,
-        enter_pressed,
+        || Keys::from_stdin(stop == Stop::Enter),
     )
 }
 
-fn record_from<S, F>(
+/// Records from the source `open` gives, with the user's commands from the
+/// keys `keys` gives once the source is open.
+pub fn record_from<S, F>(
     open: F,
     stop: Stop,
     limits: Limits,
-    enter: fn() -> Receiver<()>,
-) -> Result<Captured, CaptureError>
+    keys: impl FnOnce() -> Keys,
+) -> Result<Recording, CaptureError>
 where
     S: Source,
     F: FnOnce() -> Result<S, CaptureError> + Send + 'static,
@@ -55,52 +70,58 @@ where
         ..limits
     };
     let recorder = Recorder::start(open, limits)?;
+    let keys = keys();
     let format = recorder.format();
-    eprintln!(
-        "● Recording from '{}' ({} Hz, {} ch). {}.",
+    // In raw mode a line feed does not return the cursor to the start.
+    let end = if keys.interactive() { "\r\n" } else { "\n" };
+    eprint!(
+        "● Recording from '{}' ({} Hz, {} ch). {}.{end}",
         recorder.name(),
         format.sample_rate,
         format.channels,
-        match stop {
-            Stop::Enter => "Press Enter to stop".to_string(),
-            Stop::After(duration) => format!("Stopping after {} s", duration.as_secs_f64()),
-        }
+        hint(stop, keys.interactive())
     );
-    // The sender is kept until the wait ends, so only Enter stops it.
-    let (_keep, never) = mpsc::channel();
-    let stopped = match stop {
-        Stop::Enter => enter(),
-        Stop::After(_) => never,
-    };
-    wait(&recorder, &stopped);
+    let command = wait(&recorder, &keys);
+    // Restores the terminal before anything else is written.
+    drop(keys);
+    if command == Command::Cancel {
+        drop(recorder);
+        eprintln!("✕ Cancelled: nothing was kept.");
+        return Ok(Recording::Cancelled);
+    }
     let mut captured = recorder.stop()?;
     // Reaching the duration the user asked for is not a cut.
     captured.limit_reached &= planned.is_none();
     eprintln!("■ Recorded {:.1} s.", captured.duration_secs());
-    Ok(captured)
+    Ok(Recording::Done(captured))
 }
 
-/// Waits until `stop` fires or closes, or the recording ends on its own.
-fn wait(recorder: &Recorder, stop: &Receiver<()>) {
-    loop {
-        match stop.recv_timeout(TICK) {
-            Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
-            Err(RecvTimeoutError::Timeout) if recorder.is_finished() => return,
-            Err(RecvTimeoutError::Timeout) => {}
+/// What ends the recording, for the status line.
+fn hint(stop: Stop, interactive: bool) -> String {
+    match (stop, interactive) {
+        (Stop::Enter, true) => "Enter stops, Esc cancels".to_string(),
+        (Stop::Enter, false) => "Enter stops".to_string(),
+        (Stop::After(duration), true) => format!(
+            "Stopping after {} s; Enter stops sooner, Esc cancels",
+            duration.as_secs_f64()
+        ),
+        (Stop::After(duration), false) => {
+            format!("Stopping after {} s", duration.as_secs_f64())
         }
     }
 }
 
-/// Fires when a line, or the end, is read from stdin.
-fn enter_pressed() -> Receiver<()> {
-    let (pressed, receiver) = mpsc::channel();
-    // Left blocked on stdin if the recording ends first; the process exits
-    // soon after.
-    std::thread::spawn(move || {
-        let _ = std::io::stdin().lock().read_line(&mut String::new());
-        let _ = pressed.send(());
-    });
-    receiver
+/// Waits for the user's command, or for the recording to end on its own,
+/// which counts as a stop.
+fn wait(recorder: &Recorder, keys: &Keys) -> Command {
+    loop {
+        match keys.recv_timeout(TICK) {
+            Ok(command) => return command,
+            Err(RecvTimeoutError::Disconnected) => return Command::Stop,
+            Err(RecvTimeoutError::Timeout) if recorder.is_finished() => return Command::Stop,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -108,6 +129,7 @@ mod tests {
     use super::*;
     use crate::audio::capture::Format;
     use crate::audio::synthetic::Synthetic;
+    use std::sync::mpsc;
 
     fn live() -> Synthetic {
         Synthetic::new(
@@ -127,26 +149,34 @@ mod tests {
         }
     }
 
-    /// Enter pressed after 150 ms.
-    fn enter_soon() -> Receiver<()> {
-        let (pressed, receiver) = mpsc::channel();
+    /// `command` arrives after 150 ms.
+    fn soon(command: Command) -> Keys {
+        let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(150));
-            let _ = pressed.send(());
+            let _ = sender.send(command);
         });
-        receiver
+        Keys::channel(receiver)
     }
 
-    /// stdin closed: Enter can never be pressed.
-    fn enter_closed() -> Receiver<()> {
-        mpsc::channel().1
+    /// stdin closed: nothing can arrive any more.
+    fn closed() -> Keys {
+        Keys::channel(mpsc::channel().1)
+    }
+
+    fn done(recording: Recording) -> Captured {
+        match recording {
+            Recording::Done(captured) => captured,
+            Recording::Cancelled => panic!("the recording was cancelled"),
+        }
     }
 
     #[test]
     fn test_a_fixed_duration_gives_exactly_its_samples() {
         let source = live();
         let after = Stop::After(Duration::from_millis(300));
-        let captured = record_from(move || Ok(source), after, limits(120), enter_closed).unwrap();
+        let recording = record_from(move || Ok(source), after, limits(120), Keys::none).unwrap();
+        let captured = done(recording);
         assert_eq!(captured.samples.len(), 4_800);
         assert!(!captured.limit_reached);
     }
@@ -155,7 +185,8 @@ mod tests {
     fn test_a_duration_past_the_limit_is_cut_and_says_so() {
         let source = live();
         let after = Stop::After(Duration::from_secs(5));
-        let captured = record_from(move || Ok(source), after, limits(1), enter_closed).unwrap();
+        let recording = record_from(move || Ok(source), after, limits(1), Keys::none).unwrap();
+        let captured = done(recording);
         assert_eq!(captured.samples.len(), 16_000);
         assert!(captured.limit_reached);
     }
@@ -164,9 +195,15 @@ mod tests {
     fn test_enter_stops_the_recording() {
         let source = live();
         let open = source.open_flag();
-        let captured =
-            record_from(move || Ok(source), Stop::Enter, limits(120), enter_soon).unwrap();
+        let recording = record_from(
+            move || Ok(source),
+            Stop::Enter,
+            limits(120),
+            || soon(Command::Stop),
+        )
+        .unwrap();
         assert!(!open.is_set());
+        let captured = done(recording);
         // About 150 ms, give or take the thread scheduling.
         let len = captured.samples.len();
         assert!((1_600..=9_600).contains(&len), "{len}");
@@ -174,18 +211,40 @@ mod tests {
     }
 
     #[test]
-    fn test_closed_stdin_stops_at_once() {
+    fn test_esc_cancels_and_closes_the_microphone() {
         let source = live();
-        let captured =
-            record_from(move || Ok(source), Stop::Enter, limits(120), enter_closed).unwrap();
-        assert!(captured.samples.len() < 4_800, "{}", captured.samples.len());
+        let open = source.open_flag();
+        let recording = record_from(
+            move || Ok(source),
+            Stop::Enter,
+            limits(120),
+            || soon(Command::Cancel),
+        )
+        .unwrap();
+        assert_eq!(recording, Recording::Cancelled);
+        assert!(!open.is_set());
     }
 
-    /// Enter is never pressed and stdin stays open.
-    fn enter_never() -> Receiver<()> {
-        let (pressed, receiver) = mpsc::channel();
-        std::mem::forget(pressed);
-        receiver
+    #[test]
+    fn test_enter_stops_a_fixed_duration_sooner() {
+        let source = live();
+        let after = Stop::After(Duration::from_secs(30));
+        let recording = record_from(
+            move || Ok(source),
+            after,
+            limits(120),
+            || soon(Command::Stop),
+        )
+        .unwrap();
+        assert!(done(recording).samples.len() < 16_000);
+    }
+
+    #[test]
+    fn test_closed_stdin_stops_at_once() {
+        let source = live();
+        let recording = record_from(move || Ok(source), Stop::Enter, limits(120), closed).unwrap();
+        let captured = done(recording);
+        assert!(captured.samples.len() < 4_800, "{}", captured.samples.len());
     }
 
     #[test]
@@ -197,7 +256,16 @@ mod tests {
         let source = Synthetic::new(format, vec![0.0; 48_000])
             .failing_after(5, || CaptureError::DeviceLost("gone".to_string()));
         let err =
-            record_from(move || Ok(source), Stop::Enter, limits(120), enter_never).unwrap_err();
+            record_from(move || Ok(source), Stop::Enter, limits(120), Keys::none).unwrap_err();
         assert!(matches!(err, CaptureError::DeviceLost(_)), "{err:?}");
+    }
+
+    #[test]
+    fn test_the_hint_says_how_to_stop() {
+        let ten = Stop::After(Duration::from_secs(10));
+        assert_eq!(hint(Stop::Enter, true), "Enter stops, Esc cancels");
+        assert_eq!(hint(Stop::Enter, false), "Enter stops");
+        assert_eq!(hint(ten, false), "Stopping after 10 s");
+        assert!(hint(ten, true).contains("Esc cancels"));
     }
 }
