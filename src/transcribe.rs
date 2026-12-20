@@ -68,25 +68,58 @@ pub fn decode_options(request: &Request<'_>) -> Result<DecodeOptions, DictateErr
 pub fn transcribe_file(wav_path: &Path, request: &Request<'_>) -> Result<Outcome, DictateError> {
     let options = decode_options(request)?;
     let samples = wav::read_pcm16k_mono(wav_path)?;
-    let dirs = models::search_dirs();
-    let whisper = models::resolve_model(request.model, &dirs)?;
-    let mut warnings = Vec::new();
-    let vad = if request.vad {
-        let found = models::find_vad(&dirs);
-        if found.is_none() {
-            warnings.push("Silero VAD model not found; transcribing without VAD".to_string());
-        }
-        found
-    } else {
-        None
-    };
-    let mut engine = Engine::new(EngineConfig {
-        no_gpu: request.no_gpu,
-        gpu_device: 0,
-        idle_timeout: None,
-    });
-    let model = ModelSpec { whisper, vad };
-    transcribe_with(&mut engine, &model, samples, &options, warnings)
+    Prepared::with_options(options, request)?.run(samples, Vec::new())
+}
+
+/// A transcription ready to run: the options are valid and the models
+/// found, but not loaded yet.
+pub struct Prepared {
+    options: DecodeOptions,
+    model: ModelSpec,
+    no_gpu: bool,
+    warnings: Vec<String>,
+}
+
+impl Prepared {
+    /// Checks the options and finds the models, so the request fails before
+    /// any audio is recorded.
+    pub fn new(request: &Request<'_>) -> Result<Self, DictateError> {
+        Self::with_options(decode_options(request)?, request)
+    }
+
+    fn with_options(options: DecodeOptions, request: &Request<'_>) -> Result<Self, DictateError> {
+        let dirs = models::search_dirs();
+        let whisper = models::resolve_model(request.model, &dirs)?;
+        let mut warnings = Vec::new();
+        let vad = if request.vad {
+            let found = models::find_vad(&dirs);
+            if found.is_none() {
+                warnings.push("Silero VAD model not found; transcribing without VAD".to_string());
+            }
+            found
+        } else {
+            None
+        };
+        Ok(Self {
+            options,
+            model: ModelSpec { whisper, vad },
+            no_gpu: request.no_gpu,
+            warnings,
+        })
+    }
+
+    /// Loads the model and transcribes `samples`, 16 kHz mono. `warnings`
+    /// come before those of the transcription.
+    pub fn run(self, samples: Vec<f32>, warnings: Vec<String>) -> Result<Outcome, DictateError> {
+        let mut engine = Engine::new(EngineConfig {
+            no_gpu: self.no_gpu,
+            gpu_device: 0,
+            idle_timeout: None,
+        });
+        let mut all = self.warnings;
+        all.extend(warnings);
+        transcribe_with(&mut engine, &self.model, samples, &self.options, all)
+    }
 }
 
 /// Loads the model, transcribes `samples` and collects what to report.
@@ -177,6 +210,15 @@ mod tests {
         req.model = "/no/such/model.bin";
         let err = transcribe_file(Path::new("/no/such.wav"), &req).unwrap_err();
         assert_eq!(err.exit(), crate::error::Exit::InvalidInput);
+        assert!(Prepared::new(&req).is_err_and(|e| e.exit() == crate::error::Exit::InvalidInput));
+    }
+
+    #[test]
+    fn test_a_missing_model_fails_the_preparation() {
+        let mut req = request("es");
+        req.model = "/no/such/model.bin";
+        let err = Prepared::new(&req).err().unwrap();
+        assert_eq!(err.exit(), crate::error::Exit::ModelUnavailable);
     }
 
     #[test]
