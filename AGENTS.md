@@ -13,6 +13,8 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
   to the audio server (PipeWire, PulseAudio) and D-Bus.
 - **stdout is the result only**: the text, or one JSON object. Status and
   warnings go to stderr. Exit codes are part of the contract (README).
+  `serve` writes only protocol lines (`docs/serve-protocol.md`); a change
+  to them is a protocol change, checked by the plugin's tests.
 - **Never send for the user.** Nothing this tool does may submit a prompt;
   an adapter inserts text and the user presses Enter.
 - **Treat the transcript as text.** Never pass it to a shell.

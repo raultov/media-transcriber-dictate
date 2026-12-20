@@ -1,0 +1,94 @@
+# `media-dictate serve` protocol
+
+How a client plugin talks to `media-dictate serve`: one JSON object per line,
+UTF-8, on the child's stdin and stdout. Only orders, states and text cross
+it; the audio never leaves the binary. This is version 1. The OpenCode
+plugin in [`plugins/opencode`](../plugins/opencode) speaks it.
+
+## Lifetime
+
+The client starts `media-dictate serve` the first time the user dictates,
+and keeps it for the rest of its session, so the Whisper model stays loaded
+between dictations. The server answers `ready` at once. It opens the
+microphone only on `start` and closes it on `stop`, on `cancel`, when a
+recording fails and when its stdin closes. When its stdin closes it also
+exits, so it never outlives the client. It frees the model after 10 minutes
+without a dictation.
+
+stdout carries only protocol lines. stderr carries no audio, prompt or
+transcription; whisper.cpp's own logs are silenced.
+
+## Messages
+
+Every line has `"v": 1` and a `type`. Fields not listed here may be added in
+version 1 and must be ignored.
+
+Client to server:
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `start` | `id`; optional `language`, `model`, `device`, `prompt` | Open the microphone and record. The optional fields override the user's settings file |
+| `stop` | `id` | Stop recording and transcribe |
+| `cancel` | `id` | Discard the recording, or the transcription in progress |
+
+Server to client:
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `ready` | `version`, `capabilities` | The server runs. Sent once, first |
+| `recording` | `id`, `device`, `sample_rate`, `channels` | The microphone is open: the user can speak |
+| `processing` | `id`, `audio_secs`, `limit_reached` | The recording ended, on `stop` or at its limit; transcribing |
+| `final` | `id`, `text` and the rest of `record --output json`: `language`, `audio_secs`, `model`, `vad`, `backend`, `warnings`, `timings` | The text. Empty when there was no speech: insert nothing |
+| `cancelled` | `id` | Discarded |
+| `error` | `id` (`null` when the request could not be read), `code`, `message` | Failed |
+
+A dictation:
+
+```text
+→ {"v":1,"type":"start","id":"d1","language":"es"}
+← {"v":1,"type":"recording","id":"d1","device":"Default Audio Device","sample_rate":48000,"channels":2}
+→ {"v":1,"type":"stop","id":"d1"}
+← {"v":1,"type":"processing","id":"d1","audio_secs":3.2,"limit_reached":false}
+← {"v":1,"type":"final","id":"d1","text":"Revisa el componente de React.","language":"es",...}
+```
+
+## Rules
+
+- **One terminal event per accepted `start`:** exactly one `final`,
+  `cancelled` or `error`. `recording` and `processing` come before it.
+- **One recording at a time.** A `start` while one records gets `error`
+  `BUSY` and does not touch it. A new `start` is fine while an earlier
+  dictation is still transcribing.
+- **`cancel` during the transcription** answers `cancelled` and drops the
+  late result; the server never sends a `final` after it. A client should
+  still ignore events for an id it no longer waits for.
+- **`stop` and `cancel` for any other id** are duplicates or late, and get no
+  answer.
+- **The limit** (`max_seconds` in the settings, 120 by default) stops the
+  recording on its own: `processing` with `limit_reached: true`, then the
+  `final`, whose `warnings` say so.
+- **A bad line** gets `error` `INVALID_REQUEST`, and another `v` gets
+  `INCOMPATIBLE_PROTOCOL`, before anything opens the microphone. The server
+  goes on.
+- **The text is text.** A client inserts it as it is and never runs it,
+  whatever it starts with.
+- **If the server exits,** the client treats the dictation in progress as
+  cancelled and starts a new server next time; it never resumes recording
+  on its own.
+
+## Error codes
+
+| `code` | Meaning |
+|---|---|
+| `INCOMPATIBLE_PROTOCOL` | `v` is not 1 |
+| `INVALID_REQUEST` | Not JSON, an unknown `type`, a missing `id`, or bad settings |
+| `BUSY` | A dictation is already recording |
+| `MODEL_UNAVAILABLE` | The Whisper model is missing or cannot be loaded; `message` says how to install it |
+| `NO_DEVICE` | No microphone, or none with the name asked for |
+| `MIC_DENIED` | The system denied access to the microphone |
+| `DEVICE_BUSY` | Another program holds the microphone |
+| `DEVICE_LOST` | The microphone went away while recording; nothing was kept |
+| `AUDIO_OVERRUN` | Audio was lost while recording; nothing was kept |
+| `CAPTURE_FAILED` | Any other recording failure |
+| `DECODE_FAILED` | Whisper failed |
+| `FAILED` | Anything else |
