@@ -3,6 +3,7 @@
 
 mod audio;
 mod cli;
+mod draft;
 mod error;
 mod models;
 mod transcribe;
