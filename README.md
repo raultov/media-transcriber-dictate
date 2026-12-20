@@ -7,9 +7,11 @@ The audio never leaves the computer: it is decoded locally with
 the same Whisper engine as
 [media-transcriber-mcp](https://github.com/raultov/media-transcriber-mcp).
 
-> **Status: in development.** Microphone capture and the Claude Code
-> integration are not there yet. The binary, `media-dictate`, can only
-> transcribe a WAV file, as a diagnostic.
+> **Status: in development.** Microphone capture is not there yet. The
+> binary, `media-dictate`, can transcribe a WAV file, as a diagnostic, and
+> the OpenCode plugin in [`plugins/opencode`](plugins/opencode) inserts a
+> fixed text into the prompt, as a proof of concept. OpenCode comes first;
+> Claude Code follows with the same binary.
 
 ## Why
 
@@ -51,6 +53,15 @@ them on stderr. Exit codes:
 | 4 | Invalid audio or option |
 | 5 | Decoding failed |
 | 6 | No speech: nothing written, nothing to insert |
+
+## OpenCode
+
+[`plugins/opencode`](plugins/opencode) adds `<leader>d` to OpenCode: start
+recording, stop with `<leader>d` or Enter, cancel with Esc. The text is
+appended to the draft through OpenCode's external editor, with
+`media-dictate insert` standing in for the editor, so nothing is sent.
+[`docs/opencode-compatibility.md`](docs/opencode-compatibility.md) explains
+the mechanism, the checked OpenCode versions and the known limitations.
 
 ## Development
 
