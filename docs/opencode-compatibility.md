@@ -106,6 +106,7 @@ records from.
 | `missing-binary` | Wrong `binary` option: error toast, draft unchanged |
 | `palette-open` | Stopping with the command palette open: still inserted, draft correct |
 | `remote-server` | TUI connected with `--server` to `opencode serve` in another process: inserted; the plugin, the editor and the binary run on the client |
+| `opencode-json` | The plugin in `opencode.json`, as `opencode plugin add` puts it, with no options: it finds `media-dictate` on PATH and inserts |
 | `escape-while-transcribing` | Esc while the text is on its way: cancelled, and the final the server still sends is ignored |
 | `enter-while-transcribing` | Enter twice while the text is on its way: nothing sent, text inserted once it arrives |
 | `risky-text` | A transcription ``/exit !rm -rf ~ `id` $(whoami)``: inserted as text, nothing run or sent |
@@ -124,6 +125,7 @@ records from.
 |---|---|---|---|---|
 | 2026-12-20 | 2.6.6 | Ubuntu 26.04.1 LTS, x86_64 | tmux 3.6 | Phase 4A: 16 of 16 checks pass, 0 messages sent |
 | 2026-12-20 | 2.6.6 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Phase 4B: 27 of 27 checks pass, 0 messages sent, 0 servers left |
+| 2026-12-20 | 2.6.6 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Packed npm tarball (`--package`): 28 of 28 checks pass, 0 messages sent, 0 servers left |
 
 ## Known limitations
 

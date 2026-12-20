@@ -4,26 +4,45 @@ Dictate into the OpenCode prompt. The audio is transcribed on this machine by
 `media-dictate`; the text lands in the draft and nothing is sent until you
 press Enter.
 
-> **In development.** Checked on OpenCode 2.6.6 on Ubuntu 26.04; not
-> published yet.
+Checked on OpenCode 2.6.6 on Ubuntu 26.04.
 
-## Install from a checkout
+## Install
 
-Build and install `media-dictate` (`cargo install --path . --locked` in the
-repository root), check it with `media-dictate doctor`, and install a model
-if it says one is missing (`media-dictate models download base`). Then add
-the plugin to OpenCode's `cli.json` (`~/.config/opencode/cli.json`), so it
-runs in your terminal even against a remote server:
+```bash
+npx @raultov/opencode-media-dictate
+```
+
+That installs `media-dictate` if it is missing (with Homebrew, else npm),
+downloads the `base` Whisper model if no model is installed, and adds this
+plugin to OpenCode. It shows and asks before each step; `--yes` skips the
+questions. `npx @raultov/opencode-media-dictate remove` takes the plugin out
+again.
+
+By hand:
+
+1. Install `media-dictate`: `brew install raultov/tap/media-transcriber-dictate`,
+   `npm install -g @raultov/media-transcriber-dictate`, or another way from
+   the [main README](https://github.com/raultov/media-transcriber-dictate#install).
+2. Run `media-dictate doctor`, and `media-dictate models download base` if it
+   says the model is missing.
+3. `opencode plugin add @raultov/opencode-media-dictate`.
+
+The plugin looks for `media-dictate` on PATH, then in `~/.cargo/bin` and
+Homebrew's directories. Pin a version with
+`@raultov/opencode-media-dictate@0.1.0`.
+
+### Options
+
+`opencode plugin add` gives the plugin no options. To set them, list it in
+OpenCode's `cli.json` (`~/.config/opencode/cli.json`) instead, where a
+terminal-only plugin also stays active against a remote server:
 
 ```json
 {
   "plugins": [
     {
-      "package": "/path/to/media-transcriber-dictate/plugins/opencode",
-      "options": {
-        "binary": "/path/to/media-dictate",
-        "bind": "<leader>d"
-      }
+      "package": "@raultov/opencode-media-dictate",
+      "options": { "binary": "/path/to/media-dictate", "bind": "<leader>d" }
     }
   ]
 }
@@ -31,7 +50,7 @@ runs in your terminal even against a remote server:
 
 | Option | Default | Meaning |
 |---|---|---|
-| `binary` | `media-dictate` on `PATH` | The binary. Its path may not contain a space: OpenCode splits `VISUAL` on spaces |
+| `binary` | found as above | The binary. Its path may not contain a space: OpenCode splits `VISUAL` on spaces |
 | `bind` | `<leader>d` | The key that starts and stops dictation |
 | `language`, `model`, `device` | media-dictate's settings | Override `~/.config/media-transcriber-dictate/config.toml` for OpenCode only |
 
@@ -59,11 +78,12 @@ the protocol is in [`docs/serve-protocol.md`](../../docs/serve-protocol.md).
 ```bash
 bun install          # or npm install
 bun run typecheck
-npm test             # the protocol module, with Node 23.6 or later
+npm test             # protocol, binary lookup and setup, with Node 23.6 or later
 python3 scripts/check_opencode.py --binary ../../target/release/media-dictate \
     --clip clip.wav --clip-text "words said in the clip"
 ```
 
 The check script drives an isolated OpenCode in tmux and needs `tmux` and
 `opencode` on `PATH`; `--clip` also needs PipeWire's `pw-loopback` and
-`pw-play`.
+`pw-play`. `--package` checks an `npm pack` tarball instead of this
+checkout, as npm would install it.
