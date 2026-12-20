@@ -21,6 +21,9 @@ use crate::transcribe::{self, Outcome, Request};
     after_help = "Dictation from the microphone is not available yet."
 )]
 pub struct Cli {
+    /// Keep whisper.cpp's own diagnostics on stderr
+    #[arg(long, global = true)]
+    pub native_logs: bool,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -69,6 +72,11 @@ pub enum Output {
 }
 
 pub fn run(cli: Cli) -> ExitCode {
+    // whisper.cpp writes dozens of lines per run, which a tool in the
+    // user's terminal must not show.
+    if !cli.native_logs {
+        media_transcriber_core::silence_native_logs();
+    }
     let result = match cli.command {
         Command::Transcribe(args) => transcribe_command(&args),
     };
@@ -155,6 +163,7 @@ mod tests {
     #[test]
     fn test_transcribe_defaults() {
         let cli = Cli::try_parse_from(["media-dictate", "transcribe", "clip.wav"]).unwrap();
+        assert!(!cli.native_logs);
         let Command::Transcribe(args) = cli.command;
         assert_eq!(args.wav, PathBuf::from("clip.wav"));
         assert_eq!(args.language, "auto");
@@ -162,6 +171,13 @@ mod tests {
         assert!(!args.no_vad && !args.no_gpu);
         assert_eq!(args.prompt, None);
         assert_eq!(args.output, Output::Text);
+    }
+
+    #[test]
+    fn test_native_logs_flag_is_global() {
+        let cli =
+            Cli::try_parse_from(["media-dictate", "transcribe", "a.wav", "--native-logs"]).unwrap();
+        assert!(cli.native_logs);
     }
 
     #[test]
