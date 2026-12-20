@@ -12,14 +12,14 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use serde::Serialize;
 
-use crate::audio::capture::{Captured, Limits};
+use crate::audio::capture::Limits;
 use crate::audio::mic::{self, DeviceInfo};
 use crate::config::{self, Config, Overrides};
 use crate::error::{DictateError, Exit};
 use crate::models::{self, Kind};
-use crate::record::{self, MAX_SECONDS, Recording, Stop};
+use crate::record::{self, MAX_SECONDS, Recording, Stop, capture_warnings};
 use crate::transcribe::{self, Outcome, Prepared};
-use crate::{doctor, draft, install};
+use crate::{doctor, draft, install, serve};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -59,6 +59,11 @@ pub enum Command {
     /// interface.
     #[command(hide = true)]
     Transcribe(TranscribeArgs),
+    /// Serve a client plugin: JSON lines on stdin and stdout, opening the
+    /// microphone only when asked. Used by the client plugins: not a stable
+    /// interface.
+    #[command(hide = true)]
+    Serve,
     /// Append the text in TEXT_FILE to the prompt draft in DRAFT, standing in
     /// for the editor a client opens with `VISUAL`. Used by the client
     /// plugins: not a stable interface.
@@ -216,6 +221,7 @@ pub fn run(cli: Cli) -> ExitCode {
         } => models_download(&name),
         Command::Doctor(args) => doctor_command(&args),
         Command::Transcribe(args) => transcribe_command(&args),
+        Command::Serve => serve::serve(),
         Command::Insert(args) => {
             draft::insert_file(&args.text_file, &args.draft).map(|()| Exit::Success)
         }
@@ -325,23 +331,6 @@ fn report(outcome: &Outcome, output: Output) -> Result<Exit, DictateError> {
     }
     write_outcome(&mut std::io::stdout().lock(), outcome, output)?;
     Ok(exit_for(outcome))
-}
-
-/// What the user must know about the recording before using the text.
-fn capture_warnings(captured: &Captured, max_seconds: u64) -> Vec<String> {
-    let mut warnings = Vec::new();
-    if captured.limit_reached {
-        warnings.push(format!(
-            "The recording reached its {max_seconds} s limit and stopped there"
-        ));
-    }
-    if captured.replaced_samples > 0 {
-        warnings.push(format!(
-            "{} invalid samples from the microphone were replaced by silence",
-            captured.replaced_samples
-        ));
-    }
-    warnings
 }
 
 /// One input per line, the default marked with `*`; or a JSON array.
@@ -529,7 +518,7 @@ mod tests {
         for command in ["record", "devices", "models", "doctor"] {
             assert!(listed(command), "{command}");
         }
-        for hidden in ["transcribe", "insert"] {
+        for hidden in ["transcribe", "insert", "serve"] {
             assert!(!listed(hidden), "{hidden}");
         }
         let help = Cli::command().render_long_help().to_string();
@@ -612,25 +601,6 @@ mod tests {
         assert_eq!(value[0]["default"], true);
         assert_eq!(value[0]["sample_rate"], 48_000);
         assert_eq!(value[1]["channels"], serde_json::Value::Null);
-    }
-
-    #[test]
-    fn test_capture_warnings() {
-        let mut captured = Captured {
-            samples: vec![0.0; 16],
-            limit_reached: false,
-            replaced_samples: 0,
-        };
-        assert!(capture_warnings(&captured, 120).is_empty());
-        captured.limit_reached = true;
-        captured.replaced_samples = 3;
-        assert_eq!(
-            capture_warnings(&captured, 120),
-            [
-                "The recording reached its 120 s limit and stopped there",
-                "3 invalid samples from the microphone were replaced by silence"
-            ]
-        );
     }
 
     #[test]

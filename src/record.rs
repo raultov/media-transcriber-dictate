@@ -124,6 +124,23 @@ fn wait(recorder: &Recorder, keys: &Keys) -> Command {
     }
 }
 
+/// What the user must know about the recording before using the text.
+pub fn capture_warnings(captured: &Captured, max_seconds: u64) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if captured.limit_reached {
+        warnings.push(format!(
+            "The recording reached its {max_seconds} s limit and stopped there"
+        ));
+    }
+    if captured.replaced_samples > 0 {
+        warnings.push(format!(
+            "{} invalid samples from the microphone were replaced by silence",
+            captured.replaced_samples
+        ));
+    }
+    warnings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,6 +275,25 @@ mod tests {
         let err =
             record_from(move || Ok(source), Stop::Enter, limits(120), Keys::none).unwrap_err();
         assert!(matches!(err, CaptureError::DeviceLost(_)), "{err:?}");
+    }
+
+    #[test]
+    fn test_capture_warnings() {
+        let mut captured = Captured {
+            samples: vec![0.0; 16],
+            limit_reached: false,
+            replaced_samples: 0,
+        };
+        assert!(capture_warnings(&captured, 120).is_empty());
+        captured.limit_reached = true;
+        captured.replaced_samples = 3;
+        assert_eq!(
+            capture_warnings(&captured, 120),
+            [
+                "The recording reached its 120 s limit and stopped there",
+                "3 invalid samples from the microphone were replaced by silence"
+            ]
+        );
     }
 
     #[test]

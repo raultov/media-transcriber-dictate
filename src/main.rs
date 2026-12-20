@@ -11,6 +11,7 @@ mod install;
 mod keys;
 mod models;
 mod record;
+mod serve;
 mod transcribe;
 
 use clap::Parser;
