@@ -3,8 +3,12 @@
 
 mod audio;
 mod cli;
+mod config;
+mod doctor;
 mod draft;
 mod error;
+mod install;
+mod keys;
 mod models;
 mod record;
 mod transcribe;

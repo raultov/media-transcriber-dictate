@@ -10,12 +10,16 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use serde::Serialize;
+
 use crate::audio::capture::{Captured, Limits};
 use crate::audio::mic::{self, DeviceInfo};
-use crate::draft;
+use crate::config::{self, Config, Overrides};
 use crate::error::{DictateError, Exit};
-use crate::record::{self, Stop};
-use crate::transcribe::{self, Outcome, Prepared, Request};
+use crate::models::{self, Kind};
+use crate::record::{self, MAX_SECONDS, Recording, Stop};
+use crate::transcribe::{self, Outcome, Prepared};
+use crate::{doctor, draft, install};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -23,7 +27,8 @@ use crate::transcribe::{self, Outcome, Prepared, Request};
     version,
     about = "Dictation for terminal coding agents, transcribed on this machine",
     arg_required_else_help = true,
-    after_help = "Dictation from the microphone is not available yet."
+    after_help = "Settings live in ~/.config/media-transcriber-dictate/config.toml \
+                  (or under $XDG_CONFIG_HOME); arguments override them."
 )]
 pub struct Cli {
     /// Keep whisper.cpp's own diagnostics on stderr
@@ -35,15 +40,21 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Record from the microphone and write what was said. In a terminal,
+    /// Enter stops and Esc cancels
+    Record(RecordArgs),
     /// Microphones and other audio inputs
     Devices {
         #[command(subcommand)]
         command: DevicesCommand,
     },
-    /// Record from the microphone until Enter, then transcribe. A
-    /// diagnostic: not a stable interface.
-    #[command(hide = true)]
-    Record(RecordArgs),
+    /// The Whisper and VAD models: where they are, and downloading them
+    Models {
+        #[command(subcommand)]
+        command: ModelsCommand,
+    },
+    /// Check that this machine is ready to dictate
+    Doctor(DoctorArgs),
     /// Transcribe a 16 kHz mono 16-bit WAV file. A diagnostic: not a stable
     /// interface.
     #[command(hide = true)]
@@ -73,20 +84,61 @@ pub enum DevicesCommand {
     },
 }
 
+#[derive(Subcommand, Debug)]
+pub enum ModelsCommand {
+    /// The known models, where each is installed and, with `--verify`,
+    /// whether its SHA-256 matches; `*` marks the one the settings use
+    List {
+        /// Hash every installed model, which reads all of them
+        #[arg(long)]
+        verify: bool,
+        /// What to write to stdout
+        #[arg(long, value_enum, default_value_t = Output::Text)]
+        output: Output,
+    },
+    /// Download a model into this tool's cache with curl, unless a verified
+    /// copy is already installed. Writes its path to stdout
+    Download {
+        /// base, small, medium, large-v3-turbo-q5_0, or vad for Silero VAD
+        name: String,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct DoctorArgs {
+    /// Also record 3 s and measure the microphone's level
+    #[arg(long)]
+    pub mic_test: bool,
+    /// What to write to stdout
+    #[arg(long, value_enum, default_value_t = Output::Text)]
+    pub output: Output,
+}
+
 #[derive(Args, Debug)]
 pub struct RecordArgs {
     /// The input to record from, by its name or id as `devices list` shows
-    /// them; the system's default input when not given
+    /// them [default: the system's default input]
     #[arg(short, long)]
     pub device: Option<String>,
     /// Stop after this many seconds instead of on Enter
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     pub seconds: Option<u64>,
-    /// The recording stops on its own after this many seconds
-    #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=600))]
-    pub max_seconds: u64,
+    /// The recording stops on its own after this many seconds [default:
+    /// 120]
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=MAX_SECONDS))]
+    pub max_seconds: Option<u64>,
     #[command(flatten)]
     pub decode: DecodeArgs,
+}
+
+impl RecordArgs {
+    fn overrides(&self) -> Overrides<'_> {
+        Overrides {
+            device: self.device.as_deref(),
+            max_seconds: self.max_seconds,
+            ..self.decode.overrides()
+        }
+    }
 }
 
 #[derive(Args, Debug)]
@@ -101,13 +153,13 @@ pub struct TranscribeArgs {
 #[derive(Args, Debug)]
 pub struct DecodeArgs {
     /// Spoken language: an ISO-639 code such as `es` or `en`, or `auto` to
-    /// detect it
-    #[arg(short, long, default_value = "auto")]
-    pub language: String,
+    /// detect it [default: auto]
+    #[arg(short, long)]
+    pub language: Option<String>,
     /// Whisper model: base, small, medium or large-v3-turbo-q5_0, or the path
-    /// to a GGML file
-    #[arg(short, long, default_value = "base")]
-    pub model: String,
+    /// to a GGML file [default: base]
+    #[arg(short, long)]
+    pub model: Option<String>,
     /// Decode the whole audio, without Silero VAD
     #[arg(long)]
     pub no_vad: bool,
@@ -123,13 +175,14 @@ pub struct DecodeArgs {
 }
 
 impl DecodeArgs {
-    fn request(&self) -> Request<'_> {
-        Request {
-            language: &self.language,
-            model: &self.model,
-            vad: !self.no_vad,
+    fn overrides(&self) -> Overrides<'_> {
+        Overrides {
+            language: self.language.as_deref(),
+            model: self.model.as_deref(),
             prompt: self.prompt.as_deref(),
+            no_vad: self.no_vad,
             no_gpu: self.no_gpu,
+            ..Overrides::default()
         }
     }
 }
@@ -155,6 +208,13 @@ pub fn run(cli: Cli) -> ExitCode {
             command: DevicesCommand::List { output },
         } => devices_command(output),
         Command::Record(args) => record_command(&args),
+        Command::Models {
+            command: ModelsCommand::List { verify, output },
+        } => models_list(verify, output),
+        Command::Models {
+            command: ModelsCommand::Download { name },
+        } => models_download(&name),
+        Command::Doctor(args) => doctor_command(&args),
         Command::Transcribe(args) => transcribe_command(&args),
         Command::Insert(args) => {
             draft::insert_file(&args.text_file, &args.draft).map(|()| Exit::Success)
@@ -179,24 +239,83 @@ fn devices_command(output: Output) -> Result<Exit, DictateError> {
 }
 
 fn record_command(args: &RecordArgs) -> Result<Exit, DictateError> {
+    let settings = config::load()?.config.resolve(&args.overrides());
     // A bad option or a missing model fails before the microphone opens.
-    let prepared = Prepared::new(&args.decode.request())?;
+    let prepared = Prepared::new(&settings.request())?;
     let stop = args
         .seconds
         .map_or(Stop::Enter, |secs| Stop::After(Duration::from_secs(secs)));
     let limits = Limits {
-        max_duration: Duration::from_secs(args.max_seconds),
+        max_duration: Duration::from_secs(settings.max_seconds),
         ..Limits::default()
     };
-    let captured = record::record(args.device.clone(), stop, limits)?;
-    let warnings = capture_warnings(&captured, args.max_seconds);
+    let captured = match record::record(settings.device.clone(), stop, limits)? {
+        Recording::Done(captured) => captured,
+        Recording::Cancelled => return Ok(Exit::Cancelled),
+    };
+    let warnings = capture_warnings(&captured, settings.max_seconds);
+    eprintln!("Transcribing…");
     let outcome = prepared.run(captured.samples, warnings)?;
     report(&outcome, args.decode.output)
 }
 
+/// A diagnostic: the settings file is not read, so the result only depends
+/// on the arguments.
 fn transcribe_command(args: &TranscribeArgs) -> Result<Exit, DictateError> {
-    let outcome = transcribe::transcribe_file(&args.wav, &args.decode.request())?;
+    let settings = Config::default().resolve(&args.decode.overrides());
+    let outcome = transcribe::transcribe_file(&args.wav, &settings.request())?;
     report(&outcome, args.decode.output)
+}
+
+fn doctor_command(args: &DoctorArgs) -> Result<Exit, DictateError> {
+    let loaded = config::load()?;
+    let settings = loaded.config.resolve(&Overrides::default());
+    let report = doctor::run(&loaded, &settings, args.mic_test);
+    let mut out = std::io::stdout().lock();
+    match args.output {
+        Output::Text => doctor::write_text(&mut out, &report)?,
+        Output::Json => write_json(&mut out, &report)?,
+    }
+    Ok(doctor::exit(&report))
+}
+
+fn models_list(verify: bool, output: Output) -> Result<Exit, DictateError> {
+    let settings = config::load()?.config.resolve(&Overrides::default());
+    let statuses = models::statuses(&models::search_dirs(), verify);
+    let mut out = std::io::stdout().lock();
+    match output {
+        Output::Text => models::write_list(&mut out, &statuses, &settings.model)?,
+        Output::Json => write_json(&mut out, &statuses)?,
+    }
+    Ok(Exit::Success)
+}
+
+fn models_download(name: &str) -> Result<Exit, DictateError> {
+    let model = models::known(name).ok_or_else(|| {
+        DictateError::InvalidInput(format!(
+            "Unknown model '{name}': use {} or vad",
+            models::known_names(Kind::Whisper)
+        ))
+    })?;
+    let installed = install::install(model, &models::search_dirs(), |url, dest| {
+        eprintln!(
+            "Downloading {} ({}) from {url}",
+            model.file,
+            models::size_label(model.size)
+        );
+        install::curl(url, dest)
+    })?;
+    for warning in &installed.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let what = if installed.downloaded {
+        "Downloaded and verified"
+    } else {
+        "Already installed and verified"
+    };
+    eprintln!("{what}: {}", installed.path.display());
+    writeln!(std::io::stdout().lock(), "{}", installed.path.display())?;
+    Ok(Exit::Success)
 }
 
 /// Warnings on stderr, the result on stdout.
@@ -232,8 +351,7 @@ fn write_devices(
     format: Output,
 ) -> std::io::Result<()> {
     if format == Output::Json {
-        serde_json::to_writer(&mut *out, devices)?;
-        return writeln!(out);
+        return write_json(out, devices);
     }
     for device in devices {
         let marker = if device.default { '*' } else { ' ' };
@@ -261,11 +379,14 @@ fn write_outcome(out: &mut impl Write, outcome: &Outcome, format: Output) -> std
     match format {
         Output::Text if outcome.text.is_empty() => Ok(()),
         Output::Text => writeln!(out, "{}", outcome.text),
-        Output::Json => {
-            serde_json::to_writer(&mut *out, outcome)?;
-            writeln!(out)
-        }
+        Output::Json => write_json(out, outcome),
     }
+}
+
+/// `value` as one line of JSON.
+fn write_json(out: &mut impl Write, value: &(impl Serialize + ?Sized)) -> std::io::Result<()> {
+    serde_json::to_writer(&mut *out, value)?;
+    writeln!(out)
 }
 
 #[cfg(test)]
@@ -310,11 +431,19 @@ mod tests {
         };
         assert_eq!(args.wav, PathBuf::from("clip.wav"));
         let decode = &args.decode;
-        assert_eq!(decode.language, "auto");
-        assert_eq!(decode.model, "base");
+        assert_eq!(
+            (decode.language.as_deref(), decode.model.as_deref()),
+            (None, None)
+        );
         assert!(!decode.no_vad && !decode.no_gpu);
         assert_eq!(decode.prompt, None);
         assert_eq!(decode.output, Output::Text);
+        // Without the settings file, the defaults.
+        let settings = Config::default().resolve(&decode.overrides());
+        assert_eq!(
+            (settings.language.as_str(), settings.model.as_str()),
+            ("auto", "base")
+        );
     }
 
     #[test]
@@ -325,9 +454,9 @@ mod tests {
         };
         assert_eq!(
             (args.device, args.seconds, args.max_seconds),
-            (None, None, 120)
+            (None, None, None)
         );
-        assert_eq!(args.decode.model, "base");
+        assert_eq!(args.decode.model, None);
 
         let cli = Cli::try_parse_from([
             "media-dictate",
@@ -348,8 +477,18 @@ mod tests {
             panic!("expected the record command");
         };
         assert_eq!(args.device.as_deref(), Some("USB Microphone"));
-        assert_eq!((args.seconds, args.max_seconds), (Some(10), 30));
-        assert_eq!(args.decode.request().language, "es");
+        assert_eq!((args.seconds, args.max_seconds), (Some(10), Some(30)));
+        // The arguments win over the settings file.
+        let file = Config {
+            language: Some("en".into()),
+            device: Some("Built-in".into()),
+            max_seconds: Some(60),
+            ..Config::default()
+        };
+        let settings = file.resolve(&args.overrides());
+        assert_eq!(settings.language, "es");
+        assert_eq!(settings.device.as_deref(), Some("USB Microphone"));
+        assert_eq!(settings.max_seconds, 30);
         assert_eq!(args.decode.output, Output::Json);
     }
 
@@ -377,15 +516,61 @@ mod tests {
                 }
             }
         ));
+    }
+
+    /// Whether the main help lists `command`.
+    fn listed(command: &str) -> bool {
         let help = Cli::command().render_long_help().to_string();
-        assert!(
-            help.lines().any(|l| l.trim_start().starts_with("devices")),
-            "{help}"
-        );
-        assert!(
-            !help.lines().any(|l| l.trim_start().starts_with("record")),
-            "{help}"
-        );
+        help.lines().any(|l| l.trim_start().starts_with(command))
+    }
+
+    #[test]
+    fn test_the_public_commands_are_listed() {
+        for command in ["record", "devices", "models", "doctor"] {
+            assert!(listed(command), "{command}");
+        }
+        for hidden in ["transcribe", "insert"] {
+            assert!(!listed(hidden), "{hidden}");
+        }
+        let help = Cli::command().render_long_help().to_string();
+        assert!(help.contains("config.toml"), "{help}");
+    }
+
+    #[test]
+    fn test_models_commands() {
+        let cli = Cli::try_parse_from(["media-dictate", "models", "list", "--verify"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Models {
+                command: ModelsCommand::List {
+                    verify: true,
+                    output: Output::Text
+                }
+            }
+        ));
+        let cli = Cli::try_parse_from(["media-dictate", "models", "download", "small"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Models { command: ModelsCommand::Download { ref name } } if name == "small"
+        ));
+        assert!(Cli::try_parse_from(["media-dictate", "models", "download"]).is_err());
+    }
+
+    #[test]
+    fn test_doctor_records_only_when_asked() {
+        let cli = Cli::try_parse_from(["media-dictate", "doctor"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Doctor(DoctorArgs {
+                mic_test: false,
+                ..
+            })
+        ));
+        let cli = Cli::try_parse_from(["media-dictate", "doctor", "--mic-test"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Doctor(DoctorArgs { mic_test: true, .. })
+        ));
     }
 
     fn devices() -> Vec<DeviceInfo> {
@@ -457,11 +642,6 @@ mod tests {
         };
         assert_eq!(args.text_file, PathBuf::from("text.txt"));
         assert_eq!(args.draft, PathBuf::from("/tmp/1.md"));
-        let help = Cli::command().render_long_help().to_string();
-        assert!(
-            !help.lines().any(|l| l.trim_start().starts_with("insert")),
-            "{help}"
-        );
     }
 
     #[test]
@@ -472,13 +652,10 @@ mod tests {
     }
 
     #[test]
-    fn test_transcribe_is_hidden_from_the_help() {
-        let help = Cli::command().render_long_help().to_string();
-        let listed = help
-            .lines()
-            .any(|line| line.trim_start().starts_with("transcribe"));
-        assert!(!listed, "{help}");
-        assert!(help.contains("not available yet"), "{help}");
+    fn test_unknown_model_to_download_is_invalid_input() {
+        let err = models_download("huge").unwrap_err();
+        assert_eq!(err.exit(), Exit::InvalidInput);
+        assert!(err.to_string().contains("base, small"), "{err}");
     }
 
     #[test]
