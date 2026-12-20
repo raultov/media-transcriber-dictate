@@ -7,7 +7,8 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
 ## Rules that shape the code
 
 - **The audio stays on the machine.** No network code, no telemetry, no
-  model downloads during a dictation. `strace -f -e trace=network` on a run
+  model downloads during a dictation. The only network access is the
+  explicit `models download`, through `curl`, verified by SHA-256. `strace -f -e trace=network` on a run
   must show no `AF_INET` or `AF_INET6` socket: only local `AF_UNIX` ones,
   to the audio server (PipeWire, PulseAudio) and D-Bus.
 - **stdout is the result only**: the text, or one JSON object. Status and
@@ -16,7 +17,10 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
   an adapter inserts text and the user presses Enter.
 - **Treat the transcript as text.** Never pass it to a shell.
 - **No weights from the working directory.** Models come from the cache
-  directories or an explicit path.
+  directories or an explicit path. Never write to media-transcriber-mcp's
+  cache: it is only read.
+- **Only the user's settings file.** Never read settings from the working
+  directory or a project.
 - Decoding settings must stay those of media-transcriber-mcp unless a
   change is meant: `tests/equivalence.rs` compares with its reference
   transcripts.
