@@ -6,6 +6,8 @@ description = "Local dictation for terminal coding agents: speech to text on thi
 license = "MIT"
 repository = "https://github.com/raultov/media-transcriber-dictate"
 readme = "README.md"
+# The OpenCode plugin is a separate npm package, not part of the crate.
+exclude = ["plugins/"]
 keywords = ["whisper", "dictation", "speech-to-text", "cli"]
 categories = ["multimedia::audio", "command-line-utilities"]
 
