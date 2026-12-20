@@ -1,0 +1,54 @@
+# Instructions for agents
+
+`media-transcriber-dictate` — `media-dictate`, local dictation for terminal
+coding agents on top of `media-transcriber-core`. The plan lives outside the
+repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
+
+## Rules that shape the code
+
+- **The audio stays on the machine.** No network code, no telemetry, no
+  model downloads during a dictation. `strace -f -e trace=network` on a run
+  must show no calls.
+- **stdout is the result only**: the text, or one JSON object. Status and
+  warnings go to stderr. Exit codes are part of the contract (README).
+- **Never send for the user.** Nothing this tool does may submit a prompt;
+  an adapter inserts text and the user presses Enter.
+- **Treat the transcript as text.** Never pass it to a shell.
+- **No weights from the working directory.** Models come from the cache
+  directories or an explicit path.
+- Decoding settings must stay those of media-transcriber-mcp unless a
+  change is meant: `tests/equivalence.rs` compares with its reference
+  transcripts.
+
+## Code & language standards
+
+- **Language:** all code and comments in English.
+- **`unsafe` is prohibited** (denied in `Cargo.toml`).
+- **`#[allow(...)]` is prohibited** at any level. `#[expect(..., reason = "...")]`
+  only as a last resort, and the human must be warned explicitly.
+- **Fix lint and duplication findings by refactoring.** Never loosen
+  `clippy.toml` or `dupes.toml`.
+- Rust edition 2024. Unit tests next to the code they test.
+- Must build on Linux, macOS and Windows.
+
+## Quality gates
+
+`make check` must be green before committing: `cargo fmt -- --check`,
+`cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo doc`,
+`cargo dupes check` (0%) and `cargo publish --dry-run`. Never use
+`--all-features`.
+
+## Development workspace
+
+This repository builds on its own against `media-transcriber-core` from
+crates.io. Locally it usually sits in the `media-transcriber/` directory, a
+Cargo workspace (not a repository) that patches the core to the checkout
+next to it. There, cargo uses the workspace's `Cargo.lock`: after changing
+dependencies, run `make lock` to update this repository's own before
+committing.
+
+## Releasing
+
+Never push to `main` or publish to crates.io without explicit permission
+from the human. Work on a branch. Bump `version` in `Cargo.toml`, close the
+`CHANGELOG.md` section and `make check` before tagging.

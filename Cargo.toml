@@ -1,19 +1,39 @@
 [package]
 name = "media-transcriber-dictate"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
-description = "Placeholder for a local push-to-talk dictation tool for terminal coding agents, built on media-transcriber-core. Not usable yet."
+description = "Local dictation for terminal coding agents: speech to text on this machine with media-transcriber-core, never sent anywhere"
 license = "MIT"
-homepage = "https://github.com/raultov/media-transcriber-mcp"
+repository = "https://github.com/raultov/media-transcriber-dictate"
 readme = "README.md"
 keywords = ["whisper", "dictation", "speech-to-text", "cli"]
 categories = ["multimedia::audio", "command-line-utilities"]
 
+[[bin]]
+name = "media-dictate"
+path = "src/main.rs"
+
 [lints.rust]
+# No unsafe code: the engine is driven through media-transcriber-core.
 unsafe_code = "deny"
 
 [lints.clippy]
+# Readability gates. Thresholds live in clippy.toml; these lints are
+# allow-by-default (pedantic/nursery), so they are inert without this.
 too_many_lines = "warn"
 cognitive_complexity = "warn"
+
+# Ban bare `#[allow]` in favour of `#[expect(..., reason = "...")]`.
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
+
+[dependencies]
+media-transcriber-core = "0.1"
+clap = { version = "4.6.0", features = ["derive"] }
+hound = "3.5.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.117"
+thiserror = "2.0"
+
+[dev-dependencies]
+tempfile = "3.10.1"
