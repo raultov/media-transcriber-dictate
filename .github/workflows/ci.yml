@@ -42,7 +42,13 @@ jobs:
         working-directory: plugins/opencode
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # Node runs the TypeScript tests itself, which needs 23.6 or later.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
       - name: Install the type packages
         run: npm install --no-audit --no-fund
       - name: Typecheck
         run: npx tsc --noEmit -p tsconfig.json
+      - name: Tests
+        run: npm test

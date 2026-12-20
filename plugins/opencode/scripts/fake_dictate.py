@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""A stand-in for media-dictate in the plugin checks.
+
+`serve` speaks protocol version 1 with canned answers; any other command,
+such as `insert`, runs the real binary named by FAKE_DICTATE_REAL, so the
+text reaches the draft exactly as it would.
+
+FAKE_DICTATE holds a JSON object with the behaviour, all keys optional:
+
+    text         the final text (default "Prueba de dictado")
+    warnings     the final's warnings
+    delay        seconds between `processing` and `final`
+    error        {"code", "message"}: the answer to every `start`
+    die_after    seconds after `recording` to exit with status 3, in the
+                 first server of a log only
+    limit_after  seconds after `recording` to stop on its own
+    late_final   send the final even after a cancel, as a slow server could
+    chunked      write a few bytes at a time, CRLF line ends, and unknown
+                 events between the known ones
+    log          a file that gets one line per server and per request
+"""
+
+import json
+import os
+import sys
+import threading
+import time
+
+TEXT = "Prueba de dictado"
+
+
+class Fake:
+    def __init__(self, config: dict):
+        self.config = config
+        self.lock = threading.Lock()
+        self.recording: str | None = None
+        self.pending: set[str] = set()
+
+    def log(self, line: str) -> None:
+        if path := self.config.get("log"):
+            with open(path, "a") as out:
+                out.write(line + "\n")
+
+    def emit(self, **event) -> None:
+        data = json.dumps({"v": 1, **event}, ensure_ascii=False)
+        with self.lock:
+            if not self.config.get("chunked"):
+                sys.stdout.write(data + "\n")
+                sys.stdout.flush()
+                return
+            raw = (data + "\r\n").encode()
+            for i in range(0, len(raw), 3):
+                sys.stdout.buffer.write(raw[i : i + 3])
+                sys.stdout.buffer.flush()
+                time.sleep(0.002)
+            sys.stdout.buffer.write(b'{"v":1,"type":"progress","percent":50}\r\n')
+            sys.stdout.buffer.flush()
+
+    def first_server(self) -> bool:
+        """Whether no server ran before this one, according to the log."""
+        path = self.config.get("log")
+        if not path or not os.path.exists(path):
+            return True
+        with open(path) as log:
+            return sum(line.startswith("serve ") for line in log) <= 1
+
+    def later(self, seconds: float, action, *args) -> None:
+        timer = threading.Timer(seconds, action, args)
+        timer.daemon = True
+        timer.start()
+
+    def start(self, id: str) -> None:
+        if error := self.config.get("error"):
+            self.emit(type="error", id=id, code=error["code"], message=error["message"])
+            return
+        if self.recording is not None:
+            self.emit(type="error", id=id, code="BUSY", message="A dictation is already recording")
+            return
+        self.recording = id
+        self.emit(type="recording", id=id, device="Fake microphone", sample_rate=48000, channels=1)
+        if (seconds := self.config.get("die_after")) and self.first_server():
+            self.later(seconds, os._exit, 3)
+        if seconds := self.config.get("limit_after"):
+            self.later(seconds, self.finish, id, True)
+
+    def finish(self, id: str, limit: bool = False) -> None:
+        if self.recording != id:
+            return
+        self.recording = None
+        self.pending.add(id)
+        self.emit(type="processing", id=id, audio_secs=2.0, limit_reached=limit)
+        self.later(self.config.get("delay", 0.1), self.deliver, id)
+
+    def deliver(self, id: str) -> None:
+        if id not in self.pending and not self.config.get("late_final"):
+            return
+        self.pending.discard(id)
+        self.emit(
+            type="final",
+            id=id,
+            text=self.config.get("text", TEXT),
+            language=None,
+            audio_secs=2.0,
+            model="ggml-fake.bin",
+            vad=True,
+            backend="CPU",
+            warnings=self.config.get("warnings", []),
+            timings={"load_secs": 0, "transcribe_secs": 0},
+        )
+
+    def cancel(self, id: str) -> None:
+        if self.recording == id:
+            self.recording = None
+        elif id in self.pending:
+            self.pending.discard(id)
+        else:
+            return
+        self.emit(type="cancelled", id=id)
+
+    def serve(self) -> None:
+        self.log(f"serve {os.getpid()}")
+        self.emit(type="ready", version="fake", capabilities=["batch", "cancel"])
+        for line in sys.stdin:
+            request = json.loads(line)
+            kind, id = request.get("type"), request.get("id")
+            self.log(f"{kind} {id}")
+            if kind == "start":
+                self.start(id)
+            elif kind == "stop":
+                self.finish(id)
+            elif kind == "cancel":
+                self.cancel(id)
+        self.log("eof")
+
+
+def main() -> None:
+    if sys.argv[1:2] != ["serve"]:
+        real = os.environ["FAKE_DICTATE_REAL"]
+        os.execv(real, [real, *sys.argv[1:]])
+    Fake(json.loads(os.environ.get("FAKE_DICTATE", "{}"))).serve()
+
+
+if __name__ == "__main__":
+    main()

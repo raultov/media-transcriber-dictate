@@ -4,22 +4,25 @@
  * `media-dictate`. Nothing is sent: the text lands in the draft and the user
  * presses Enter.
  *
- * Proof of concept (phase 4A): the transcription is a fixed text. It
- * validates the key handling, the recording mode and the insertion into the
- * draft before any microphone code exists.
+ * The plugin talks to `media-dictate serve`, started the first time the user
+ * dictates. The microphone only opens on `start`, and the footer shows
+ * «● REC» once it really is open.
  */
-import { spawn } from "node:child_process"
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
 import { Show, createEffect, createSignal } from "solid-js"
+import { type DictationEvent, DictationServer } from "./server"
 
-type Phase = "idle" | "recording" | "transcribing"
+type Phase = "idle" | "starting" | "recording" | "transcribing"
 type PromptMode = "normal" | "shell"
 
-/** Input mode pushed while recording, so Enter and Escape reach this plugin. */
+/**
+ * Input mode pushed from start to the text, so Enter and Escape reach this
+ * plugin: Enter never sends the draft before the dictation is in it.
+ */
 const RECORDING_MODE = "media-dictate.recording"
 /** How long `media-dictate insert` has to run once the editor command fires. */
 const INSERT_TIMEOUT_MS = 5_000
@@ -30,39 +33,50 @@ interface Options {
   readonly binary: string
   /** Key that starts and stops dictation. */
   readonly bind: string
-  /** Text inserted in place of a transcription. */
-  readonly text: string
+  /** Override the settings file of media-dictate for this client. */
+  readonly language?: string
+  readonly model?: string
+  readonly device?: string
 }
 
 function readOptions(raw: Readonly<Record<string, unknown>>): Options {
-  const text = (key: string, fallback: string): string => {
+  const text = (key: string): string | undefined => {
     const value = raw[key]
-    return typeof value === "string" && value.trim() !== "" ? value : fallback
+    return typeof value === "string" && value.trim() !== "" ? value : undefined
   }
   return {
-    binary: text("binary", "media-dictate"),
-    bind: text("bind", "<leader>d"),
-    text: text("text", "Prueba de dictado"),
+    binary: text("binary") ?? "media-dictate",
+    bind: text("bind") ?? "<leader>d",
+    language: text("language"),
+    model: text("model"),
+    device: text("device"),
   }
 }
 
-interface Run {
-  readonly code: number | null
-  readonly stdout: string
-  readonly stderr: string
+/** What a server error means to the user. */
+function describe(code: string, message: string): string {
+  switch (code) {
+    case "DEVICE_BUSY":
+      return "El micrófono está en uso por otro programa"
+    case "DEVICE_LOST":
+      return "Se perdió el micrófono durante la grabación; no se guardó nada"
+    case "AUDIO_OVERRUN":
+      return "Se perdió audio durante la grabación; no se guardó nada"
+    case "MIC_DENIED":
+      return `Acceso al micrófono denegado: ${message}`
+    case "NO_DEVICE":
+      return `No hay micrófono: ${message}`
+    default:
+      return message
+  }
 }
 
-/** Runs `binary` without a shell and collects its output. */
-function run(binary: string, args: readonly string[]): Promise<Run> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], shell: false })
-    let stdout = ""
-    let stderr = ""
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk))
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk))
-    child.on("error", reject)
-    child.on("close", (code) => resolve({ code, stdout, stderr }))
-  })
+/** Why the server could not start, and what to do about it. */
+function startFailure(binary: string, error: unknown): string {
+  if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+    return `No se encuentra ${binary} (ENOENT): instala media-dictate o ajusta la opción "binary" del plugin`
+  }
+  return error instanceof Error ? error.message : String(error)
 }
 
 async function waitUntilGone(path: string, timeoutMs: number): Promise<boolean> {
@@ -126,64 +140,133 @@ export default Plugin.define({
     const [promptMode, setPromptMode] = createSignal<PromptMode>("normal")
     let popMode: (() => void) | undefined
     let ticker: ReturnType<typeof setInterval> | undefined
+    /** The dictation in progress; events for any other are stale. */
+    let current: string | undefined
+    let counter = 0
 
     const toast = (message: string, variant: "info" | "success" | "error" = "info") =>
       context.ui.toast.show({ title: "Dictado", message, variant, duration: variant === "error" ? 6000 : 3000 })
 
-    const leaveRecording = () => {
-      popMode?.()
-      popMode = undefined
+    const stopTicker = () => {
       if (ticker !== undefined) clearInterval(ticker)
       ticker = undefined
     }
 
-    const start = () => {
+    /** Back to idle: leaves the recording mode and forgets the dictation. */
+    const finish = () => {
+      current = undefined
+      popMode?.()
+      popMode = undefined
+      stopTicker()
+      setPhase("idle")
+    }
+
+    const deliver = async (text: string, warnings: readonly string[]) => {
+      if (warnings.length > 0) toast(warnings.join(". "))
+      if (text.trim() === "") {
+        toast("No se detectó voz: no se inserta nada")
+        return
+      }
+      if (promptMode() === "shell") {
+        toast("El prompt ha pasado a modo shell: no se inserta el dictado", "error")
+        return
+      }
+      try {
+        const inserted = await insertIntoDraft(context, options.binary, text)
+        if (inserted) toast("Texto insertado", "success")
+        else toast("No se pudo abrir el borrador; prueba de nuevo con el prompt visible", "error")
+      } catch (error) {
+        toast(error instanceof Error ? error.message : String(error), "error")
+      }
+    }
+
+    const onEvent = (event: DictationEvent) => {
+      if (event.id !== current) return
+      switch (event.type) {
+        case "recording":
+          setStartedAt(Date.now())
+          setNow(Date.now())
+          ticker = setInterval(() => setNow(Date.now()), 250)
+          setPhase("recording")
+          break
+        case "processing":
+          stopTicker()
+          setPhase("transcribing")
+          if (event.limitReached) toast("Se alcanzó el límite de grabación: transcribiendo")
+          break
+        case "final":
+          finish()
+          void deliver(event.text, event.warnings)
+          break
+        case "cancelled":
+          finish()
+          break
+        case "error":
+          finish()
+          toast(describe(event.code, event.message), "error")
+          break
+      }
+    }
+
+    const server = new DictationServer(options.binary, onEvent, (reason) => {
+      if (phase() === "idle") return
+      finish()
+      toast(`media-dictate se cerró (${reason}); no se insertó nada`, "error")
+    })
+
+    const start = async () => {
       if (promptMode() === "shell") {
         toast("El dictado no se usa en modo shell: sal con Esc y vuelve a intentarlo", "error")
         return
       }
+      const id = `d${++counter}`
+      current = id
       popMode = context.keymap.mode.push(RECORDING_MODE)
-      setStartedAt(Date.now())
-      setNow(Date.now())
-      ticker = setInterval(() => setNow(Date.now()), 250)
-      setPhase("recording")
+      setPhase("starting")
+      try {
+        await server.start()
+      } catch (error) {
+        if (current === id) {
+          finish()
+          toast(startFailure(options.binary, error), "error")
+        }
+        return
+      }
+      // Cancelled while the server started.
+      if (current !== id) return
+      server.send({ type: "start", id, language: options.language, model: options.model, device: options.device })
+    }
+
+    const stop = () => {
+      if (phase() !== "recording" || current === undefined) return
+      server.send({ type: "stop", id: current })
+      stopTicker()
+      setPhase("transcribing")
     }
 
     const cancel = () => {
-      if (phase() !== "recording") return
-      leaveRecording()
-      setPhase("idle")
+      if (phase() === "idle") return
+      const id = current
+      finish()
+      if (id !== undefined) server.send({ type: "cancel", id })
       toast("Dictado cancelado")
     }
 
-    const stop = async () => {
-      if (phase() !== "recording") return
-      leaveRecording()
-      setPhase("transcribing")
-      try {
-        // Stands in for the transcription: the binary runs, the text is fixed.
-        const version = await run(options.binary, ["--version"])
-        if (version.code !== 0) {
-          throw new Error(version.stderr.trim() || `${options.binary} exited with ${version.code}`)
-        }
-        if (promptMode() === "shell") {
-          toast("El prompt ha pasado a modo shell: no se inserta el dictado", "error")
-          return
-        }
-        const inserted = await insertIntoDraft(context, options.binary, options.text)
-        if (inserted) toast(`Texto insertado (${version.stdout.trim()})`, "success")
-        else toast("No se pudo abrir el borrador; prueba de nuevo con el prompt visible", "error")
-      } catch (error) {
-        toast(error instanceof Error ? error.message : String(error), "error")
-      } finally {
-        setPhase("idle")
-      }
-    }
-
     const toggle = () => {
-      if (phase() === "idle") start()
-      else if (phase() === "recording") void stop()
-      else toast("Transcribiendo…")
+      switch (phase()) {
+        case "idle":
+          void start()
+          break
+        case "recording":
+          stop()
+          break
+        case "starting":
+          toast("Abriendo el micrófono…")
+          break
+        case "transcribing":
+          toast("Transcribiendo…")
+          break
+      }
     }
 
     context.keymap.layer(() => ({
@@ -204,15 +287,24 @@ export default Plugin.define({
     context.keymap.layer(() => ({
       mode: RECORDING_MODE,
       commands: [
-        { id: "media-dictate.stop", title: "Parar el dictado", bind: "return", run: () => void stop() },
+        // Only stops a recording: while the microphone opens or the text is
+        // on its way, Enter does nothing rather than send the draft.
+        { id: "media-dictate.stop", title: "Parar el dictado", bind: "return", run: stop },
         { id: "media-dictate.cancel", title: "Cancelar el dictado", bind: "escape", run: cancel },
       ],
     }))
 
     const label = () => {
-      if (phase() === "recording") return `● REC ${clock(now() - startedAt())} · Intro para · Esc cancela`
-      if (phase() === "transcribing") return "transcribiendo…"
-      return ""
+      switch (phase()) {
+        case "starting":
+          return "◌ abriendo micrófono… · Esc cancela"
+        case "recording":
+          return `● REC ${clock(now() - startedAt())} · Intro para · Esc cancela`
+        case "transcribing":
+          return "transcribiendo… · Esc cancela"
+        default:
+          return ""
+      }
     }
     const removeStatus = context.ui.slot({
       append: "prompt.footer.status",
@@ -227,7 +319,8 @@ export default Plugin.define({
     })
 
     return () => {
-      leaveRecording()
+      finish()
+      server.dispose()
       removeStatus()
     }
   },

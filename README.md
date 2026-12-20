@@ -8,10 +8,10 @@ the same Whisper engine as
 [media-transcriber-mcp](https://github.com/raultov/media-transcriber-mcp).
 
 > **Status: in development.** `media-dictate` records from the microphone
-> and writes what was said, in a terminal or for another program. The
-> OpenCode plugin in [`plugins/opencode`](plugins/opencode) inserts a fixed
-> text into the prompt, as a proof of concept; it will call the binary
-> next. OpenCode comes first; Claude Code follows with the same binary.
+> and writes what was said, in a terminal or for another program, and the
+> OpenCode plugin in [`plugins/opencode`](plugins/opencode) dictates into the
+> prompt. Checked on Ubuntu 26.04; not published yet. OpenCode comes first;
+> Claude Code follows with the same binary.
 
 ## Why
 
@@ -147,9 +147,12 @@ not a stable interface.
 ## OpenCode
 
 [`plugins/opencode`](plugins/opencode) adds `<leader>d` to OpenCode: start
-recording, stop with `<leader>d` or Enter, cancel with Esc. The text is
-appended to the draft through OpenCode's external editor, with
-`media-dictate insert` standing in for the editor, so nothing is sent.
+recording, stop with `<leader>d` or Enter, cancel with Esc. The footer shows
+`● REC` once the microphone is open. The text is appended to the draft
+through OpenCode's external editor, with `media-dictate insert` standing in
+for the editor, so nothing is sent. The plugin runs `media-dictate serve`,
+which keeps the model loaded between dictations and speaks the JSON-lines
+protocol in [`docs/serve-protocol.md`](docs/serve-protocol.md).
 [`docs/opencode-compatibility.md`](docs/opencode-compatibility.md) explains
 the mechanism, the checked OpenCode versions and the known limitations.
 

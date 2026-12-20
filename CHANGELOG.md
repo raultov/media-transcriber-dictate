@@ -8,6 +8,20 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- Hidden `serve` command: dictation for a client plugin, as JSON lines on
+  stdin and stdout (protocol version 1, `docs/serve-protocol.md`). It opens
+  the microphone only on `start`, loads the model while recording on a
+  worker thread, keeps it between dictations and frees it after 10 minutes
+  idle. Every start ends in one `final`, `cancelled` or `error`; a cancel
+  during the transcription drops its result; the end of stdin closes the
+  microphone and ends the process.
+- The OpenCode plugin dictates for real through `media-dictate serve`,
+  started on first use. `● REC` shows once the microphone is open; Esc also
+  cancels while transcribing, and Enter does nothing until the text is in
+  the draft. Errors show as toasts with the draft unchanged, and a server
+  that dies is started again next time. Options `language`, `model` and
+  `device`. The check script runs 27 scenarios, staged with a fake server
+  or with the real binary and a clip.
 - `record` is public: it records from the microphone and writes the text.
   In a terminal Enter stops and Esc or Ctrl+C cancel (exit code `8`), in
   raw mode; the terminal is always restored, and `SIGTERM`, `SIGHUP` or
@@ -31,11 +45,11 @@ All notable changes to this crate are documented here. The format follows
   at a limit (120 s by default), and dropping it closes the input.
 - `devices list`: the audio inputs, the default marked, as text or JSON.
 - Exit code `7`: the microphone could not record, or audio was lost.
-- OpenCode plugin (`plugins/opencode`, proof of concept): `<leader>d`,
-  the palette or `/dictate` start recording; `<leader>d` or Enter stop, Esc
-  cancels; a fixed text is appended to the draft without sending it. Refused
-  in shell mode. `scripts/check_opencode.py` checks 16 scenarios in an
-  isolated OpenCode through tmux.
+- OpenCode plugin (`plugins/opencode`): `<leader>d`, the palette or
+  `/dictate` start recording; `<leader>d` or Enter stop, Esc cancels; the
+  text is appended to the draft without sending it. Refused in shell mode.
+  `scripts/check_opencode.py` checks it in an isolated OpenCode through
+  tmux.
 - Hidden `insert <text file> <draft>` command: stands in for the editor a
   client opens with `VISUAL`, appending the text to the draft byte for byte
   and deleting the text file.

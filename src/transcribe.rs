@@ -2,7 +2,7 @@
 //! warnings out.
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use media_transcriber_core::{
     DecodeOptions, Engine, EngineConfig, Language, ModelLoad, ModelSpec, Pcm16kMono, SAMPLE_RATE,
@@ -73,6 +73,7 @@ pub fn transcribe_file(wav_path: &Path, request: &Request<'_>) -> Result<Outcome
 
 /// A transcription ready to run: the options are valid and the models
 /// found, but not loaded yet.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Prepared {
     options: DecodeOptions,
     model: ModelSpec,
@@ -111,14 +112,36 @@ impl Prepared {
     /// Loads the model and transcribes `samples`, 16 kHz mono. `warnings`
     /// come before those of the transcription.
     pub fn run(self, samples: Vec<f32>, warnings: Vec<String>) -> Result<Outcome, DictateError> {
-        let mut engine = Engine::new(EngineConfig {
-            no_gpu: self.no_gpu,
-            gpu_device: 0,
-            idle_timeout: None,
-        });
+        let mut engine = Engine::new(self.engine_config(None));
+        self.run_on(&mut engine, samples, warnings)
+    }
+
+    /// [`Prepared::run`] on an engine that may hold the model already. It
+    /// must have been created with [`Prepared::engine_config`].
+    pub fn run_on(
+        self,
+        engine: &mut Engine,
+        samples: Vec<f32>,
+        warnings: Vec<String>,
+    ) -> Result<Outcome, DictateError> {
         let mut all = self.warnings;
         all.extend(warnings);
-        transcribe_with(&mut engine, &self.model, samples, &self.options, all)
+        transcribe_with(engine, &self.model, samples, &self.options, all)
+    }
+
+    /// The engine this transcription needs, keeping its model for
+    /// `idle_timeout` between calls.
+    pub fn engine_config(&self, idle_timeout: Option<Duration>) -> EngineConfig {
+        EngineConfig {
+            no_gpu: self.no_gpu,
+            gpu_device: 0,
+            idle_timeout,
+        }
+    }
+
+    /// The model files, to load before the audio arrives.
+    pub fn model(&self) -> &ModelSpec {
+        &self.model
     }
 }
 

@@ -1,0 +1,577 @@
+//! `serve`: dictation for a client plugin, as JSON lines on stdin and
+//! stdout, protocol version 1.
+//!
+//! The process starts idle and only opens the microphone on `start`. While
+//! it records, a worker thread that owns the Whisper engine loads the model,
+//! so the transcription starts as soon as the recording stops; the model
+//! stays loaded between dictations until it has been idle for 10 minutes.
+//! Every accepted `start` ends in exactly one `final`, `cancelled` or
+//! `error`. A `cancel` during the transcription discards its result. The end
+//! of stdin closes the microphone and ends the process.
+//!
+//! stdout carries only protocol lines, and stderr nothing: no audio and no
+//! text ever leave the process except as the `final` the plugin asked for.
+
+use std::collections::HashSet;
+use std::io::{BufRead, Write};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+
+use media_transcriber_core::{DEFAULT_IDLE_TIMEOUT, Engine, EngineConfig};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::audio::capture::{CaptureError, Limits, Recorder, Source};
+use crate::audio::mic::Microphone;
+use crate::config::{self, Overrides, Settings};
+use crate::error::{DictateError, Exit};
+use crate::record::capture_warnings;
+use crate::transcribe::{Outcome, Prepared};
+
+/// The protocol version this binary speaks.
+pub const PROTOCOL: u64 = 1;
+/// How often a recording is checked for having ended on its own.
+const TICK: Duration = Duration::from_millis(20);
+/// How often the worker frees a model left idle.
+const IDLE_CHECK: Duration = Duration::from_secs(30);
+/// Longest request line accepted.
+const MAX_LINE: usize = 64 * 1024;
+
+/// What the plugin asks for. Unknown fields are ignored, so a newer plugin
+/// can add optional ones.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Request {
+    /// Open the microphone and record. The optional settings override the
+    /// user's settings file.
+    Start {
+        id: String,
+        language: Option<String>,
+        model: Option<String>,
+        device: Option<String>,
+        prompt: Option<String>,
+    },
+    /// Stop recording and transcribe.
+    Stop { id: String },
+    /// Discard the recording, or the transcription in progress.
+    Cancel { id: String },
+}
+
+/// What the server tells the plugin.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Event {
+    Ready {
+        version: &'static str,
+        capabilities: [&'static str; 2],
+    },
+    /// The microphone is open: the user can speak.
+    Recording {
+        id: String,
+        device: String,
+        sample_rate: u32,
+        channels: u16,
+    },
+    /// The recording ended, on `stop` or at its limit; transcribing.
+    Processing {
+        id: String,
+        audio_secs: f64,
+        limit_reached: bool,
+    },
+    /// The text, empty when there was no speech.
+    Final {
+        id: String,
+        #[serde(flatten)]
+        outcome: Outcome,
+    },
+    Cancelled {
+        id: String,
+    },
+    Error {
+        /// `null` when the request could not be read.
+        id: Option<String>,
+        code: Code,
+        message: String,
+    },
+}
+
+/// Why a request failed, for the plugin to act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Code {
+    IncompatibleProtocol,
+    InvalidRequest,
+    /// A dictation is already recording.
+    Busy,
+    ModelUnavailable,
+    NoDevice,
+    MicDenied,
+    DeviceBusy,
+    DeviceLost,
+    AudioOverrun,
+    CaptureFailed,
+    DecodeFailed,
+    Failed,
+}
+
+fn error(id: Option<String>, code: Code, message: impl Into<String>) -> Event {
+    Event::Error {
+        id,
+        code,
+        message: message.into(),
+    }
+}
+
+fn error_for(id: String, failure: &DictateError) -> Event {
+    error(Some(id), code_for(failure), failure.to_string())
+}
+
+fn code_for(failure: &DictateError) -> Code {
+    if let DictateError::Capture(capture) = failure {
+        return match capture {
+            CaptureError::NoDevice | CaptureError::DeviceNotFound(_) => Code::NoDevice,
+            CaptureError::Denied(_) => Code::MicDenied,
+            CaptureError::Busy(_) => Code::DeviceBusy,
+            CaptureError::DeviceLost(_) => Code::DeviceLost,
+            CaptureError::Overrun => Code::AudioOverrun,
+            _ => Code::CaptureFailed,
+        };
+    }
+    match failure.exit() {
+        Exit::ModelUnavailable => Code::ModelUnavailable,
+        Exit::InvalidInput => Code::InvalidRequest,
+        Exit::InferenceFailed => Code::DecodeFailed,
+        _ => Code::Failed,
+    }
+}
+
+/// Why a request line cannot be served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Refusal {
+    id: Option<String>,
+    code: Code,
+    message: String,
+}
+
+impl Refusal {
+    fn new(id: Option<String>, code: Code, message: impl Into<String>) -> Self {
+        Self {
+            id,
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// A request line, or why it cannot be served.
+fn parse(line: &str) -> Result<Request, Refusal> {
+    if line.len() > MAX_LINE {
+        return Err(Refusal::new(
+            None,
+            Code::InvalidRequest,
+            "The request is too long",
+        ));
+    }
+    let value: Value = serde_json::from_str(line).map_err(|e| {
+        Refusal::new(
+            None,
+            Code::InvalidRequest,
+            format!("Not a JSON request: {e}"),
+        )
+    })?;
+    let id = value.get("id").and_then(Value::as_str).map(str::to_string);
+    match value.get("v").and_then(Value::as_u64) {
+        Some(PROTOCOL) => {}
+        other => {
+            let asked = other.map_or_else(|| "none".to_string(), |v| v.to_string());
+            return Err(Refusal::new(
+                id,
+                Code::IncompatibleProtocol,
+                format!("Protocol version {asked} is not supported; this is version {PROTOCOL}"),
+            ));
+        }
+    }
+    serde_json::from_value(value).map_err(|e| Refusal::new(id, Code::InvalidRequest, e.to_string()))
+}
+
+/// Where the settings and the audio come from: the user's settings file and
+/// the microphone, or test doubles.
+pub trait Platform: Send + Sync + 'static {
+    type Source: Source;
+    /// What the decoder needs for one transcription.
+    type Job: Clone + Send + 'static;
+    fn settings(&self, overrides: &Overrides<'_>) -> Result<Settings, DictateError>;
+    /// Checks the settings and finds the models, before the microphone
+    /// opens.
+    fn prepare(&self, settings: &Settings) -> Result<Self::Job, DictateError>;
+    fn open(&self, device: Option<&str>) -> Result<Self::Source, CaptureError>;
+}
+
+/// Turns recordings into text, on the worker thread.
+pub trait Decoder: Send + 'static {
+    type Job: Send + 'static;
+    /// Gets ready for `job` while its audio is recorded.
+    fn preload(&mut self, job: &Self::Job);
+    fn transcribe(
+        &mut self,
+        job: Self::Job,
+        samples: Vec<f32>,
+        warnings: Vec<String>,
+    ) -> Result<Outcome, DictateError>;
+    /// Frees what has been idle too long.
+    fn idle(&mut self);
+}
+
+/// The user's settings file and the microphone.
+struct Local;
+
+impl Platform for Local {
+    type Source = Microphone;
+    type Job = Prepared;
+
+    fn settings(&self, overrides: &Overrides<'_>) -> Result<Settings, DictateError> {
+        Ok(config::load()?.config.resolve(overrides))
+    }
+
+    fn prepare(&self, settings: &Settings) -> Result<Prepared, DictateError> {
+        Prepared::new(&settings.request())
+    }
+
+    fn open(&self, device: Option<&str>) -> Result<Microphone, CaptureError> {
+        Microphone::open(device)
+    }
+}
+
+/// The Whisper engine, kept between dictations.
+#[derive(Default)]
+struct Whisper {
+    engine: Option<(EngineConfig, Engine)>,
+}
+
+impl Whisper {
+    /// The engine for `job`, created anew when the job needs other settings.
+    fn engine(&mut self, job: &Prepared) -> &mut Engine {
+        let config = job.engine_config(Some(DEFAULT_IDLE_TIMEOUT));
+        if self.engine.as_ref().is_some_and(|(c, _)| *c != config) {
+            self.engine = None;
+        }
+        &mut self
+            .engine
+            .get_or_insert_with(|| (config, Engine::new(config)))
+            .1
+    }
+}
+
+impl Decoder for Whisper {
+    type Job = Prepared;
+
+    fn preload(&mut self, job: &Prepared) {
+        // A failure shows again, and is reported, when transcribing.
+        let _ = self.engine(job).load(job.model());
+    }
+
+    fn transcribe(
+        &mut self,
+        job: Prepared,
+        samples: Vec<f32>,
+        warnings: Vec<String>,
+    ) -> Result<Outcome, DictateError> {
+        let engine = self.engine(&job);
+        job.run_on(engine, samples, warnings)
+    }
+
+    fn idle(&mut self) {
+        if let Some((_, engine)) = &mut self.engine {
+            engine.evict_idle(Instant::now());
+        }
+    }
+}
+
+/// What the main loop waits for.
+pub enum Input {
+    Line(String),
+    /// stdin closed: the plugin is gone.
+    Eof,
+    /// The worker finished a transcription.
+    Done {
+        id: String,
+        result: Result<Outcome, DictateError>,
+    },
+}
+
+enum Work<J> {
+    Preload(J),
+    Transcribe {
+        id: String,
+        job: J,
+        samples: Vec<f32>,
+        warnings: Vec<String>,
+    },
+}
+
+/// Serves the plugin on stdin and stdout until stdin closes.
+pub fn serve() -> Result<Exit, DictateError> {
+    let (inputs_tx, inputs) = mpsc::channel();
+    let reader = inputs_tx.clone();
+    std::thread::spawn(move || read_lines(std::io::stdin().lock(), &reader));
+    run(
+        Arc::new(Local),
+        Whisper::default(),
+        &inputs,
+        inputs_tx,
+        &mut std::io::stdout().lock(),
+    )?;
+    Ok(Exit::Success)
+}
+
+/// Sends each line of `input` as it arrives, then the end. Invalid UTF-8 is
+/// replaced, so a bad line gets an error rather than ending the server.
+fn read_lines(mut input: impl BufRead, inputs: &Sender<Input>) {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match input.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let text = String::from_utf8_lossy(&line);
+                let text = text.trim_end_matches(['\n', '\r']).to_string();
+                if !text.trim().is_empty() && inputs.send(Input::Line(text)).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+    let _ = inputs.send(Input::Eof);
+}
+
+/// The server: answers `inputs` on `out` until the end of the input. The
+/// worker sends its results through `feedback`, into `inputs`.
+pub fn run<P, D>(
+    platform: Arc<P>,
+    decoder: D,
+    inputs: &Receiver<Input>,
+    feedback: Sender<Input>,
+    out: &mut impl Write,
+) -> std::io::Result<()>
+where
+    P: Platform,
+    D: Decoder<Job = P::Job>,
+{
+    let (jobs, work) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("media-dictate-engine".to_string())
+        .spawn(move || work_on(decoder, &work, &feedback))?;
+    let mut server = Server {
+        platform,
+        jobs,
+        out,
+        active: None,
+        pending: HashSet::new(),
+    };
+    server.emit(&Event::Ready {
+        version: env!("CARGO_PKG_VERSION"),
+        capabilities: ["batch", "cancel"],
+    })?;
+    loop {
+        match inputs.recv_timeout(TICK) {
+            Ok(Input::Line(line)) => server.on_line(&line)?,
+            Ok(Input::Done { id, result }) => server.on_done(id, result)?,
+            Ok(Input::Eof) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(RecvTimeoutError::Timeout) => server.on_tick()?,
+        }
+    }
+}
+
+/// The worker: owns the decoder and runs its jobs in order.
+fn work_on<D: Decoder>(mut decoder: D, work: &Receiver<Work<D::Job>>, done: &Sender<Input>) {
+    loop {
+        match work.recv_timeout(IDLE_CHECK) {
+            Ok(Work::Preload(job)) => decoder.preload(&job),
+            Ok(Work::Transcribe {
+                id,
+                job,
+                samples,
+                warnings,
+            }) => {
+                let result = decoder.transcribe(job, samples, warnings);
+                if done.send(Input::Done { id, result }).is_err() {
+                    return;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => decoder.idle(),
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+/// The recording in progress.
+struct Active<J> {
+    id: String,
+    recorder: Recorder,
+    job: J,
+    max_seconds: u64,
+}
+
+struct Server<'a, P: Platform, W: Write> {
+    platform: Arc<P>,
+    jobs: Sender<Work<P::Job>>,
+    out: &'a mut W,
+    active: Option<Active<P::Job>>,
+    /// Transcriptions whose result is still wanted.
+    pending: HashSet<String>,
+}
+
+impl<P: Platform, W: Write> Server<'_, P, W> {
+    fn emit(&mut self, event: &Event) -> std::io::Result<()> {
+        #[derive(Serialize)]
+        struct Line<'e> {
+            v: u64,
+            #[serde(flatten)]
+            event: &'e Event,
+        }
+        serde_json::to_writer(&mut *self.out, &Line { v: PROTOCOL, event })?;
+        self.out.write_all(b"\n")?;
+        self.out.flush()
+    }
+
+    fn on_line(&mut self, line: &str) -> std::io::Result<()> {
+        match parse(line) {
+            Err(refusal) => self.emit(&error(refusal.id, refusal.code, refusal.message)),
+            Ok(Request::Start {
+                id,
+                language,
+                model,
+                device,
+                prompt,
+            }) => {
+                let overrides = Overrides {
+                    language: language.as_deref(),
+                    model: model.as_deref(),
+                    device: device.as_deref(),
+                    prompt: prompt.as_deref(),
+                    ..Overrides::default()
+                };
+                self.on_start(id, &overrides)
+            }
+            Ok(Request::Stop { id }) => self.on_stop(&id),
+            Ok(Request::Cancel { id }) => self.on_cancel(id),
+        }
+    }
+
+    fn on_start(&mut self, id: String, overrides: &Overrides<'_>) -> std::io::Result<()> {
+        if self.active.is_some() {
+            let message = "A dictation is already recording";
+            return self.emit(&error(Some(id), Code::Busy, message));
+        }
+        let platform = Arc::clone(&self.platform);
+        let prepared = platform
+            .settings(overrides)
+            .and_then(|settings| Ok((platform.prepare(&settings)?, settings)));
+        let (job, settings) = match prepared {
+            Ok(prepared) => prepared,
+            Err(failure) => return self.emit(&error_for(id, &failure)),
+        };
+        let _ = self.jobs.send(Work::Preload(job.clone()));
+        let limits = Limits {
+            max_duration: Duration::from_secs(settings.max_seconds),
+            ..Limits::default()
+        };
+        let device = settings.device.clone();
+        let recorder = match Recorder::start(move || platform.open(device.as_deref()), limits) {
+            Ok(recorder) => recorder,
+            Err(failure) => return self.emit(&error_for(id, &failure.into())),
+        };
+        let format = recorder.format();
+        self.emit(&Event::Recording {
+            id: id.clone(),
+            device: recorder.name().to_string(),
+            sample_rate: format.sample_rate,
+            channels: format.channels,
+        })?;
+        self.active = Some(Active {
+            id,
+            recorder,
+            job,
+            max_seconds: settings.max_seconds,
+        });
+        Ok(())
+    }
+
+    /// A stop for anything but the recording in progress is a duplicate or
+    /// comes late, and is ignored.
+    fn on_stop(&mut self, id: &str) -> std::io::Result<()> {
+        if self.active.as_ref().is_some_and(|active| active.id == id) {
+            self.finish()?;
+        }
+        Ok(())
+    }
+
+    fn on_cancel(&mut self, id: String) -> std::io::Result<()> {
+        if self.active.as_ref().is_some_and(|active| active.id == id) {
+            // Dropping the recorder closes the microphone.
+            self.active = None;
+        } else if !self.pending.remove(&id) {
+            return Ok(());
+        }
+        self.emit(&Event::Cancelled { id })
+    }
+
+    fn on_done(
+        &mut self,
+        id: String,
+        result: Result<Outcome, DictateError>,
+    ) -> std::io::Result<()> {
+        if !self.pending.remove(&id) {
+            // Cancelled meanwhile.
+            return Ok(());
+        }
+        match result {
+            Ok(outcome) => self.emit(&Event::Final { id, outcome }),
+            Err(failure) => self.emit(&error_for(id, &failure)),
+        }
+    }
+
+    fn on_tick(&mut self) -> std::io::Result<()> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.recorder.is_finished())
+        {
+            self.finish()?;
+        }
+        Ok(())
+    }
+
+    /// Ends the recording and hands it to the worker.
+    fn finish(&mut self) -> std::io::Result<()> {
+        let Some(active) = self.active.take() else {
+            return Ok(());
+        };
+        let captured = match active.recorder.stop() {
+            Ok(captured) => captured,
+            Err(failure) => return self.emit(&error_for(active.id, &failure.into())),
+        };
+        self.emit(&Event::Processing {
+            id: active.id.clone(),
+            audio_secs: captured.duration_secs(),
+            limit_reached: captured.limit_reached,
+        })?;
+        let warnings = capture_warnings(&captured, active.max_seconds);
+        let work = Work::Transcribe {
+            id: active.id.clone(),
+            job: active.job,
+            samples: captured.samples,
+            warnings,
+        };
+        if self.jobs.send(work).is_err() {
+            let message = "The transcription worker stopped";
+            return self.emit(&error(Some(active.id), Code::Failed, message));
+        }
+        self.pending.insert(active.id);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
