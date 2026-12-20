@@ -1,11 +1,74 @@
 # media-transcriber-dictate
 
-This crate is a functionally empty crate that exists to reserve the crate name
-of the upcoming dictation tool of the media-transcriber project. It should
-not be used.
+Dictation for terminal coding agents, transcribed on this machine. You speak,
+the text appears in your prompt, and nothing is sent until you press Enter.
+The audio never leaves the computer: it is decoded locally with
+[media-transcriber-core](https://github.com/raultov/media-transcriber-core),
+the same Whisper engine as
+[media-transcriber-mcp](https://github.com/raultov/media-transcriber-mcp).
 
-The tool will capture the microphone, transcribe locally with
-`media-transcriber-core` and hand the text to the Claude Code and OpenCode
-adapters, so the audio never leaves the machine. Development happens next to
-[media-transcriber-mcp](https://github.com/raultov/media-transcriber-mcp);
-version 0.1.0 will be its first usable release.
+> **Status: in development.** Microphone capture and the Claude Code
+> integration are not there yet. The binary, `media-dictate`, can only
+> transcribe a WAV file, as a diagnostic.
+
+## Why
+
+Claude Code's own dictation (`/voice`) streams the audio to Anthropic's
+servers, and only works when you sign in with a claude.ai account: not with
+an API key, Amazon Bedrock, Google Cloud or Microsoft Foundry. This tool
+works with any of them, offline.
+
+## Diagnostic: transcribe a WAV file
+
+```bash
+cargo install --path . --locked     # installs `media-dictate`
+media-dictate transcribe clip.wav --language es
+media-dictate transcribe clip.wav --language en --output json
+```
+
+The file must be 16 kHz mono 16-bit PCM; anything else is refused with the
+ffmpeg command that converts it. `transcribe` is hidden from `--help` and is
+not a stable interface.
+
+Models are given by name (`base`, the default, `small`, `medium`,
+`large-v3-turbo-q5_0`) or by path. Names are looked up in
+`~/.cache/media-transcriber-dictate/` and then, read-only, in
+`~/.cache/media-transcriber-mcp/`, where media-transcriber-mcp downloads
+them. Nothing is downloaded, and the working directory is never searched.
+Silero VAD is used when `ggml-silero-v6.2.0.bin` is in one of those
+directories; `--no-vad` turns it off.
+
+stdout only carries the result, the text or one JSON object, and stderr the
+warnings. Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | Text written |
+| 1 | Other failure |
+| 2 | Command-line usage error |
+| 3 | The Whisper model is missing or cannot be loaded |
+| 4 | Invalid audio or option |
+| 5 | Decoding failed |
+| 6 | No speech: nothing written, nothing to insert |
+
+## Development
+
+The quality gates are `make check`: formatting, clippy with `-D warnings`,
+tests, docs, duplication at 0 % and a publish dry-run.
+
+`tests/equivalence.rs` checks that `media-dictate` writes exactly the text
+media-transcriber-mcp returns for the same audio, model and settings, with
+neither ffmpeg nor yt-dlp on `PATH`. It is ignored by default because it
+needs the MCP's reference corpus and a model:
+
+```bash
+MT_E2E_CORPUS=../e2e-corpus MT_E2E_MODEL=~/.cache/media-transcriber-mcp/ggml-base.bin \
+    cargo test --release --test equivalence -- --ignored
+```
+
+Locally this repository usually sits in a `media-transcriber/` Cargo
+workspace next to media-transcriber-core; see `AGENTS.md`.
+
+## License
+
+MIT
