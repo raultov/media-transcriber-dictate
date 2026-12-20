@@ -6,6 +6,7 @@ mod cli;
 mod draft;
 mod error;
 mod models;
+mod record;
 mod transcribe;
 
 use clap::Parser;

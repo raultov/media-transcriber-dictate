@@ -8,6 +8,16 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- Microphone capture with cpal: the default input or a named one, any
+  sample format, rate and channel count, mixed down to mono and converted
+  to 16 kHz with rubato as the audio arrives. The audio callback only
+  queues samples in a bounded ring buffer; lost audio or a failing input
+  discards the recording. A recording stops on Enter, after a duration or
+  at a limit (120 s by default), and dropping it closes the input.
+- `devices list`: the audio inputs, the default marked, as text or JSON.
+- Hidden `record` diagnostic: records from the microphone, then transcribes
+  like `transcribe`. A missing model fails before the microphone opens.
+- Exit code `7`: the microphone could not record, or audio was lost.
 - OpenCode plugin (`plugins/opencode`, proof of concept): `<leader>d`,
   the palette or `/dictate` start recording; `<leader>d` or Enter stop, Esc
   cancels; a fixed text is appended to the draft without sending it. Refused

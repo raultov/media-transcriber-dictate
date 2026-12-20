@@ -6,12 +6,16 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::audio::capture::{Captured, Limits};
+use crate::audio::mic::{self, DeviceInfo};
 use crate::draft;
 use crate::error::{DictateError, Exit};
-use crate::transcribe::{self, Outcome, Request};
+use crate::record::{self, Stop};
+use crate::transcribe::{self, Outcome, Prepared, Request};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -31,6 +35,15 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Microphones and other audio inputs
+    Devices {
+        #[command(subcommand)]
+        command: DevicesCommand,
+    },
+    /// Record from the microphone until Enter, then transcribe. A
+    /// diagnostic: not a stable interface.
+    #[command(hide = true)]
+    Record(RecordArgs),
     /// Transcribe a 16 kHz mono 16-bit WAV file. A diagnostic: not a stable
     /// interface.
     #[command(hide = true)]
@@ -50,10 +63,43 @@ pub struct InsertArgs {
     pub draft: PathBuf,
 }
 
+#[derive(Subcommand, Debug)]
+pub enum DevicesCommand {
+    /// List the audio inputs; `*` marks the system's default
+    List {
+        /// What to write to stdout
+        #[arg(long, value_enum, default_value_t = Output::Text)]
+        output: Output,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct RecordArgs {
+    /// The input to record from, by its name or id as `devices list` shows
+    /// them; the system's default input when not given
+    #[arg(short, long)]
+    pub device: Option<String>,
+    /// Stop after this many seconds instead of on Enter
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+    pub seconds: Option<u64>,
+    /// The recording stops on its own after this many seconds
+    #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=600))]
+    pub max_seconds: u64,
+    #[command(flatten)]
+    pub decode: DecodeArgs,
+}
+
 #[derive(Args, Debug)]
 pub struct TranscribeArgs {
     /// 16 kHz mono 16-bit PCM WAV file
     pub wav: PathBuf,
+    #[command(flatten)]
+    pub decode: DecodeArgs,
+}
+
+/// How to transcribe and what to write, wherever the audio comes from.
+#[derive(Args, Debug)]
+pub struct DecodeArgs {
     /// Spoken language: an ISO-639 code such as `es` or `en`, or `auto` to
     /// detect it
     #[arg(short, long, default_value = "auto")]
@@ -76,12 +122,25 @@ pub struct TranscribeArgs {
     pub output: Output,
 }
 
+impl DecodeArgs {
+    fn request(&self) -> Request<'_> {
+        Request {
+            language: &self.language,
+            model: &self.model,
+            vad: !self.no_vad,
+            prompt: self.prompt.as_deref(),
+            no_gpu: self.no_gpu,
+        }
+    }
+}
+
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Output {
-    /// The text alone, nothing when there was no speech
+    /// Plain text. A transcription writes the text alone, and nothing when
+    /// there was no speech
     Text,
-    /// One JSON object with the text, the model, the backend, the warnings
-    /// and the timings
+    /// One line of JSON. A transcription writes one object with the text,
+    /// the model, the backend, the warnings and the timings
     Json,
 }
 
@@ -92,6 +151,10 @@ pub fn run(cli: Cli) -> ExitCode {
         media_transcriber_core::silence_native_logs();
     }
     let result = match cli.command {
+        Command::Devices {
+            command: DevicesCommand::List { output },
+        } => devices_command(output),
+        Command::Record(args) => record_command(&args),
         Command::Transcribe(args) => transcribe_command(&args),
         Command::Insert(args) => {
             draft::insert_file(&args.text_file, &args.draft).map(|()| Exit::Success)
@@ -106,20 +169,81 @@ pub fn run(cli: Cli) -> ExitCode {
     }
 }
 
-fn transcribe_command(args: &TranscribeArgs) -> Result<Exit, DictateError> {
-    let request = Request {
-        language: &args.language,
-        model: &args.model,
-        vad: !args.no_vad,
-        prompt: args.prompt.as_deref(),
-        no_gpu: args.no_gpu,
+fn devices_command(output: Output) -> Result<Exit, DictateError> {
+    let devices = mic::list()?;
+    if devices.is_empty() {
+        eprintln!("No audio input found");
+    }
+    write_devices(&mut std::io::stdout().lock(), &devices, output)?;
+    Ok(Exit::Success)
+}
+
+fn record_command(args: &RecordArgs) -> Result<Exit, DictateError> {
+    // A bad option or a missing model fails before the microphone opens.
+    let prepared = Prepared::new(&args.decode.request())?;
+    let stop = args
+        .seconds
+        .map_or(Stop::Enter, |secs| Stop::After(Duration::from_secs(secs)));
+    let limits = Limits {
+        max_duration: Duration::from_secs(args.max_seconds),
+        ..Limits::default()
     };
-    let outcome = transcribe::transcribe_file(&args.wav, &request)?;
+    let captured = record::record(args.device.clone(), stop, limits)?;
+    let warnings = capture_warnings(&captured, args.max_seconds);
+    let outcome = prepared.run(captured.samples, warnings)?;
+    report(&outcome, args.decode.output)
+}
+
+fn transcribe_command(args: &TranscribeArgs) -> Result<Exit, DictateError> {
+    let outcome = transcribe::transcribe_file(&args.wav, &args.decode.request())?;
+    report(&outcome, args.decode.output)
+}
+
+/// Warnings on stderr, the result on stdout.
+fn report(outcome: &Outcome, output: Output) -> Result<Exit, DictateError> {
     for warning in &outcome.warnings {
         eprintln!("warning: {warning}");
     }
-    write_outcome(&mut std::io::stdout().lock(), &outcome, args.output)?;
-    Ok(exit_for(&outcome))
+    write_outcome(&mut std::io::stdout().lock(), outcome, output)?;
+    Ok(exit_for(outcome))
+}
+
+/// What the user must know about the recording before using the text.
+fn capture_warnings(captured: &Captured, max_seconds: u64) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if captured.limit_reached {
+        warnings.push(format!(
+            "The recording reached its {max_seconds} s limit and stopped there"
+        ));
+    }
+    if captured.replaced_samples > 0 {
+        warnings.push(format!(
+            "{} invalid samples from the microphone were replaced by silence",
+            captured.replaced_samples
+        ));
+    }
+    warnings
+}
+
+/// One input per line, the default marked with `*`; or a JSON array.
+fn write_devices(
+    out: &mut impl Write,
+    devices: &[DeviceInfo],
+    format: Output,
+) -> std::io::Result<()> {
+    if format == Output::Json {
+        serde_json::to_writer(&mut *out, devices)?;
+        return writeln!(out);
+    }
+    for device in devices {
+        let marker = if device.default { '*' } else { ' ' };
+        let config = match (device.sample_rate, device.channels) {
+            (Some(rate), Some(channels)) => format!(", {rate} Hz, {channels} ch"),
+            _ => String::new(),
+        };
+        writeln!(out, "{marker} {} ({}{config})", device.name, device.id)?;
+    }
+    Ok(())
 }
 
 /// No speech is not an error, but an adapter must not insert anything, so
@@ -185,11 +309,143 @@ mod tests {
             panic!("expected the transcribe command");
         };
         assert_eq!(args.wav, PathBuf::from("clip.wav"));
-        assert_eq!(args.language, "auto");
-        assert_eq!(args.model, "base");
-        assert!(!args.no_vad && !args.no_gpu);
-        assert_eq!(args.prompt, None);
-        assert_eq!(args.output, Output::Text);
+        let decode = &args.decode;
+        assert_eq!(decode.language, "auto");
+        assert_eq!(decode.model, "base");
+        assert!(!decode.no_vad && !decode.no_gpu);
+        assert_eq!(decode.prompt, None);
+        assert_eq!(decode.output, Output::Text);
+    }
+
+    #[test]
+    fn test_record_defaults_and_options() {
+        let cli = Cli::try_parse_from(["media-dictate", "record"]).unwrap();
+        let Command::Record(args) = cli.command else {
+            panic!("expected the record command");
+        };
+        assert_eq!(
+            (args.device, args.seconds, args.max_seconds),
+            (None, None, 120)
+        );
+        assert_eq!(args.decode.model, "base");
+
+        let cli = Cli::try_parse_from([
+            "media-dictate",
+            "record",
+            "-d",
+            "USB Microphone",
+            "--seconds",
+            "10",
+            "--max-seconds",
+            "30",
+            "-l",
+            "es",
+            "--output",
+            "json",
+        ])
+        .unwrap();
+        let Command::Record(args) = cli.command else {
+            panic!("expected the record command");
+        };
+        assert_eq!(args.device.as_deref(), Some("USB Microphone"));
+        assert_eq!((args.seconds, args.max_seconds), (Some(10), 30));
+        assert_eq!(args.decode.request().language, "es");
+        assert_eq!(args.decode.output, Output::Json);
+    }
+
+    #[test]
+    fn test_record_durations_are_bounded() {
+        for bad in [
+            ["--seconds", "0"],
+            ["--max-seconds", "0"],
+            ["--max-seconds", "601"],
+        ] {
+            let parsed = Cli::try_parse_from(["media-dictate", "record", bad[0], bad[1]]);
+            assert!(parsed.is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn test_devices_list_is_public() {
+        let cli =
+            Cli::try_parse_from(["media-dictate", "devices", "list", "--output", "json"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Devices {
+                command: DevicesCommand::List {
+                    output: Output::Json
+                }
+            }
+        ));
+        let help = Cli::command().render_long_help().to_string();
+        assert!(
+            help.lines().any(|l| l.trim_start().starts_with("devices")),
+            "{help}"
+        );
+        assert!(
+            !help.lines().any(|l| l.trim_start().starts_with("record")),
+            "{help}"
+        );
+    }
+
+    fn devices() -> Vec<DeviceInfo> {
+        vec![
+            DeviceInfo {
+                name: "USB Microphone".into(),
+                id: "alsa:hw:1,0".into(),
+                default: true,
+                sample_rate: Some(48_000),
+                channels: Some(1),
+            },
+            DeviceInfo {
+                name: "Line In".into(),
+                id: "alsa:hw:0,0".into(),
+                default: false,
+                sample_rate: None,
+                channels: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn test_devices_text_marks_the_default() {
+        let mut out = Vec::new();
+        write_devices(&mut out, &devices(), Output::Text).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "* USB Microphone (alsa:hw:1,0, 48000 Hz, 1 ch)\n  Line In (alsa:hw:0,0)\n"
+        );
+    }
+
+    #[test]
+    fn test_devices_json_is_one_array() {
+        let mut out = Vec::new();
+        write_devices(&mut out, &devices(), Output::Json).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value[0]["default"], true);
+        assert_eq!(value[0]["sample_rate"], 48_000);
+        assert_eq!(value[1]["channels"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn test_capture_warnings() {
+        let mut captured = Captured {
+            samples: vec![0.0; 16],
+            limit_reached: false,
+            replaced_samples: 0,
+        };
+        assert!(capture_warnings(&captured, 120).is_empty());
+        captured.limit_reached = true;
+        captured.replaced_samples = 3;
+        assert_eq!(
+            capture_warnings(&captured, 120),
+            [
+                "The recording reached its 120 s limit and stopped there",
+                "3 invalid samples from the microphone were replaced by silence"
+            ]
+        );
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 use media_transcriber_core::Error as CoreError;
 
+use crate::audio::capture::CaptureError;
+
 /// Exit codes other programs can rely on, such as the adapters that insert
 /// the text into a prompt. `2` is a command-line usage error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +19,8 @@ pub enum Exit {
     InferenceFailed = 5,
     /// The audio holds no speech, so there is no text to insert.
     NoSpeech = 6,
+    /// The microphone could not record, or audio was lost while it did.
+    CaptureFailed = 7,
 }
 
 impl From<Exit> for std::process::ExitCode {
@@ -35,6 +39,8 @@ pub enum DictateError {
     InvalidInput(String),
     #[error(transparent)]
     Core(#[from] CoreError),
+    #[error(transparent)]
+    Capture(#[from] CaptureError),
     #[error("Cannot write the output: {0}")]
     Output(#[from] std::io::Error),
 }
@@ -45,6 +51,7 @@ impl DictateError {
             Self::ModelMissing(_) => Exit::ModelUnavailable,
             Self::InvalidInput(_) => Exit::InvalidInput,
             Self::Core(e) => core_exit(e),
+            Self::Capture(_) => Exit::CaptureFailed,
             Self::Output(_) => Exit::Failure,
         }
     }
@@ -78,6 +85,7 @@ mod tests {
             (Exit::InvalidInput, 4),
             (Exit::InferenceFailed, 5),
             (Exit::NoSpeech, 6),
+            (Exit::CaptureFailed, 7),
         ];
         for (exit, code) in codes {
             assert_eq!(exit as u8, code, "{exit:?}");
@@ -120,5 +128,9 @@ mod tests {
         );
         let closed = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
         assert_eq!(DictateError::Output(closed).exit(), Exit::Failure);
+        assert_eq!(
+            DictateError::Capture(CaptureError::Overrun).exit(),
+            Exit::CaptureFailed
+        );
     }
 }

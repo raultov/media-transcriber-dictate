@@ -8,7 +8,8 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
 
 - **The audio stays on the machine.** No network code, no telemetry, no
   model downloads during a dictation. `strace -f -e trace=network` on a run
-  must show no calls.
+  must show no `AF_INET` or `AF_INET6` socket: only local `AF_UNIX` ones,
+  to the audio server (PipeWire, PulseAudio) and D-Bus.
 - **stdout is the result only**: the text, or one JSON object. Status and
   warnings go to stderr. Exit codes are part of the contract (README).
 - **Never send for the user.** Nothing this tool does may submit a prompt;

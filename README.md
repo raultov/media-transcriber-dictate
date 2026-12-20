@@ -7,11 +7,12 @@ The audio never leaves the computer: it is decoded locally with
 the same Whisper engine as
 [media-transcriber-mcp](https://github.com/raultov/media-transcriber-mcp).
 
-> **Status: in development.** Microphone capture is not there yet. The
-> binary, `media-dictate`, can transcribe a WAV file, as a diagnostic, and
-> the OpenCode plugin in [`plugins/opencode`](plugins/opencode) inserts a
-> fixed text into the prompt, as a proof of concept. OpenCode comes first;
-> Claude Code follows with the same binary.
+> **Status: in development.** The binary, `media-dictate`, lists the audio
+> inputs and, as diagnostics, transcribes what it records from the
+> microphone or a WAV file. The OpenCode plugin in
+> [`plugins/opencode`](plugins/opencode) inserts a fixed text into the
+> prompt, as a proof of concept. OpenCode comes first; Claude Code follows
+> with the same binary.
 
 ## Why
 
@@ -20,10 +21,43 @@ servers, and only works when you sign in with a claude.ai account: not with
 an API key, Amazon Bedrock, Google Cloud or Microsoft Foundry. This tool
 works with any of them, offline.
 
-## Diagnostic: transcribe a WAV file
+## Install
 
 ```bash
 cargo install --path . --locked     # installs `media-dictate`
+```
+
+On Linux, building needs the ALSA headers: `sudo apt install libasound2-dev`
+on Debian and Ubuntu, `sudo dnf install alsa-lib-devel` on Fedora. macOS and
+Windows need nothing extra.
+
+## Microphone
+
+```bash
+media-dictate devices list                # `*` marks the system's default input
+media-dictate record --language es        # diagnostic: Enter stops, then the text
+media-dictate record -d "USB Microphone" --seconds 10 --output json
+```
+
+`record` records from the default input, or the one `--device` names by its
+name or id as `devices list` shows them. It stops on Enter, after
+`--seconds`, or at `--max-seconds` (120 by default, 600 at most), which is
+reported as a warning before the text. While it records, stderr says which
+input is open. The audio only lives in memory, converted to 16 kHz mono as
+it arrives, and is dropped after the transcription: no audio file is
+written. A bad option or a missing model fails before the microphone opens.
+If audio is lost or the input fails while recording, nothing is kept and
+the exit code is 7. `record` is hidden from `--help` and is not a stable
+interface: the dictation command comes next.
+
+On Linux the default input is ALSA's `default`, which PipeWire or
+PulseAudio route to the input chosen in the system settings. If that input
+disappears while recording, PipeWire moves the recording to another input
+without reporting it, so the recording goes on from there.
+
+## Diagnostic: transcribe a WAV file
+
+```bash
 media-dictate transcribe clip.wav --language es
 media-dictate transcribe clip.wav --language en --output json
 ```
@@ -53,6 +87,7 @@ them on stderr. Exit codes:
 | 4 | Invalid audio or option |
 | 5 | Decoding failed |
 | 6 | No speech: nothing written, nothing to insert |
+| 7 | The microphone could not record, or audio was lost while it did |
 
 ## OpenCode
 
