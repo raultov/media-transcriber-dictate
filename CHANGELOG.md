@@ -17,6 +17,8 @@ All notable changes to this crate are documented here. The format follows
   media-transcriber-mcp's, or by path. Nothing is downloaded and the working
   directory is never searched.
 - Stable exit codes, including `6` for audio without speech.
+- whisper.cpp's own diagnostics are kept off stderr (media-transcriber-core
+  0.1.1); `--native-logs` shows them.
 
 ## [0.0.1] - 2026-12-20
 

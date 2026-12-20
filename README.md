@@ -39,7 +39,8 @@ Silero VAD is used when `ggml-silero-v6.2.0.bin` is in one of those
 directories; `--no-vad` turns it off.
 
 stdout only carries the result, the text or one JSON object, and stderr the
-warnings. Exit codes:
+warnings. whisper.cpp's own diagnostics are silenced; `--native-logs` keeps
+them on stderr. Exit codes:
 
 | Code | Meaning |
 |---|---|
