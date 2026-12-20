@@ -1,21 +1,72 @@
 {
-  "name": "opencode-media-dictate",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Dictate into the OpenCode prompt, transcribed on this machine by media-dictate",
+  "name": "@raultov/opencode-media-dictate",
+  "version": "0.1.0",
+  "description": "Dictate into the OpenCode prompt, transcribed on this machine by media-dictate; nothing is sent until you press Enter",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "dictation",
+    "speech-to-text",
+    "whisper",
+    "voice"
+  ],
   "license": "MIT",
+  "author": "Raul Tovar (https://github.com/raultov)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/raultov/media-transcriber-dictate.git",
+    "directory": "plugins/opencode"
+  },
+  "homepage": "https://github.com/raultov/media-transcriber-dictate/tree/main/plugins/opencode#readme",
+  "bugs": {
+    "url": "https://github.com/raultov/media-transcriber-dictate/issues"
+  },
   "type": "module",
   "exports": {
+    ".": "./src/index.ts",
     "./tui": "./src/tui.tsx"
+  },
+  "bin": {
+    "opencode-media-dictate": "bin/setup.mjs"
+  },
+  "files": [
+    "src",
+    "bin",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "peerDependencies": {
     "@opencode/plugin": ">=2.6.6 <3",
+    "@opentui/core": ">=0.8.0",
     "@opentui/solid": ">=0.8.0",
     "solid-js": "^1.9.12"
   },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    },
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test \"test/*.test.ts\""
+    "test": "node --test \"test/*.test.ts\"",
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "devDependencies": {
     "@opencode/plugin": "2.6.6",

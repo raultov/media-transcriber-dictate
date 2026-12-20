@@ -52,3 +52,19 @@ jobs:
         run: npx tsc --noEmit -p tsconfig.json
       - name: Tests
         run: npm test
+      # The package is the plugin and the setup command: no tests, no check
+      # scripts, nothing executable but bin/setup.mjs.
+      - name: Package contents
+        run: |
+          npm pack --dry-run --json > "$RUNNER_TEMP/pack.json"
+          node -e '
+            const files = require(process.argv[1])[0].files.map((f) => f.path).sort()
+            console.log(files.join("\n"))
+            const required = ["bin/setup.mjs", "src/index.ts", "src/tui.tsx", "src/binary.js", "LICENSE"]
+            const missing = required.filter((f) => !files.includes(f))
+            const extra = files.filter((f) => /^(test|scripts)\//.test(f))
+            if (missing.length || extra.length) {
+              console.error("missing:", missing, "unexpected:", extra)
+              process.exit(1)
+            }
+          ' "$RUNNER_TEMP/pack.json"

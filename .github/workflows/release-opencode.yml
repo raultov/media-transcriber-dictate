@@ -1,0 +1,54 @@
+# Publishes the OpenCode plugin, @raultov/opencode-media-dictate, to npm on an
+# `opencode-vX.Y.Z` tag. The plugin is versioned apart from the media-dictate
+# binary, which release.yml publishes on `vX.Y.Z` tags.
+name: Release the OpenCode plugin
+
+on:
+  push:
+    tags:
+      - 'opencode-v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: write # the GitHub release
+  id-token: write # npm provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugins/opencode
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Tag, version and CHANGELOG section
+        run: |
+          version="${GITHUB_REF_NAME#opencode-v}"
+          package=$(node -p 'require("./package.json").version')
+          if [ "$version" != "$package" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json ($package)" >&2
+            exit 1
+          fi
+          awk -v heading="## [$version]" '
+            index($0, heading) == 1 { found = 1; if ($0 ~ /unreleased/) exit 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md still marks $version as unreleased" >&2; exit 1; }
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md has no section for $version" >&2; exit 1; }
+      - name: Install the type packages
+        run: npm install --no-audit --no-fund
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.json
+      - name: Tests
+        run: npm test
+      - name: Publish to npm
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: GitHub release
+        run: gh release create "$GITHUB_REF_NAME" --title "@raultov/opencode-media-dictate ${GITHUB_REF_NAME#opencode-v}" --notes-file "$RUNNER_TEMP/notes.md"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

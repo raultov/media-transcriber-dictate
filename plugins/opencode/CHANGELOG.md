@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to `@raultov/opencode-media-dictate` are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and the package uses [Semantic Versioning](https://semver.org/), apart from
+the `media-dictate` binary it runs.
+
+## [0.1.0] - unreleased
+
+### Added
+
+- Dictation into the OpenCode prompt: `<leader>d`, the palette entry
+  **Dictar** or `/dictate` start recording; `<leader>d` or Enter stop; Esc
+  cancels, also while transcribing. The text is appended to the draft and
+  nothing is sent. Refused in shell mode.
+- Talks to `media-dictate serve`, protocol version 1, started on first use and
+  kept for the session, so the model stays loaded. The footer shows `● REC`
+  once the microphone is open. Errors show as toasts with the draft unchanged.
+- Finds `media-dictate` on PATH or where its installers put it, so it works
+  when OpenCode loads it from `opencode.json` without options, as
+  `opencode plugin add` does. Options `binary`, `bind`, `language`, `model`
+  and `device` in `cli.json`.
+- `npx @raultov/opencode-media-dictate`: installs `media-dictate` with
+  Homebrew or npm if it is missing, downloads a Whisper model if none is
+  installed, and adds the plugin to OpenCode, asking before each step;
+  `remove` takes it out again.

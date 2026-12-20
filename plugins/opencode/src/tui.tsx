@@ -14,6 +14,8 @@ import { join } from "node:path"
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
 import { Show, createEffect, createSignal } from "solid-js"
+import { findBinary } from "./binary.js"
+import { PLUGIN_ID } from "./id"
 import { type DictationEvent, DictationServer } from "./server"
 
 type Phase = "idle" | "starting" | "recording" | "transcribing"
@@ -29,7 +31,11 @@ const INSERT_TIMEOUT_MS = 5_000
 const POLL_MS = 50
 
 interface Options {
-  /** `media-dictate`, by absolute path or found on PATH. */
+  /**
+   * `media-dictate`: the `binary` option, else found on PATH or where the
+   * installers put it. Options do not reach the plugin when OpenCode loads
+   * it from `opencode.json`, so it must find the binary on its own.
+   */
   readonly binary: string
   /** Key that starts and stops dictation. */
   readonly bind: string
@@ -45,7 +51,7 @@ function readOptions(raw: Readonly<Record<string, unknown>>): Options {
     return typeof value === "string" && value.trim() !== "" ? value : undefined
   }
   return {
-    binary: text("binary") ?? "media-dictate",
+    binary: findBinary(text("binary")),
     bind: text("bind") ?? "<leader>d",
     language: text("language"),
     model: text("model"),
@@ -129,7 +135,7 @@ function clock(ms: number): string {
 }
 
 export default Plugin.define({
-  id: "media-transcriber.dictate",
+  id: PLUGIN_ID,
   setup(context) {
     const options = readOptions(context.options)
     const [phase, setPhase] = createSignal<Phase>("idle")
