@@ -1,12 +1,14 @@
-//! Placeholder: reserves the crate name until the first usable release.
+//! `media-dictate`: dictation for terminal coding agents, transcribed on
+//! this machine with media-transcriber-core.
 
-use std::process::ExitCode;
+mod audio;
+mod cli;
+mod error;
+mod models;
+mod transcribe;
 
-fn main() -> ExitCode {
-    eprintln!(
-        "media-transcriber-dictate {} is a placeholder and does nothing yet; \
-         see https://crates.io/crates/media-transcriber-dictate",
-        env!("CARGO_PKG_VERSION")
-    );
-    ExitCode::FAILURE
+use clap::Parser;
+
+fn main() -> std::process::ExitCode {
+    cli::run(cli::Cli::parse())
 }
