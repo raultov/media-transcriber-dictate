@@ -1,0 +1,19 @@
+[package]
+name = "media-transcriber-dictate"
+version = "0.0.1"
+edition = "2024"
+description = "Placeholder for a local push-to-talk dictation tool for terminal coding agents, built on media-transcriber-core. Not usable yet."
+license = "MIT"
+homepage = "https://github.com/raultov/media-transcriber-mcp"
+readme = "README.md"
+keywords = ["whisper", "dictation", "speech-to-text", "cli"]
+categories = ["multimedia::audio", "command-line-utilities"]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
