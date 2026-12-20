@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Phase 4A checks of the OpenCode plugin, driven through tmux.
+"""Checks of the OpenCode plugin, driven through tmux.
 
 Each check starts its own OpenCode TUI in a tmux session and types into it.
+Most checks give the plugin `fake_dictate.py` as its binary: it speaks the
+`serve` protocol with canned answers, so errors, delays and crashes can be
+staged, and hands `insert` to the real binary. The `real-*` checks use the
+real binary; `real-clip` plays a clip into a temporary PipeWire sink that
+the dictation records from, and runs only with `--clip`.
+
 The TUI is isolated:
 
 - throwaway config, data and state directories, with only this plugin;
@@ -11,12 +17,15 @@ The TUI is isolated:
 - every outgoing HTTP(S) request goes to a proxy that does not exist, so a
   prompt submitted by mistake cannot reach a model.
 
-A check passes only if the draft ends as expected and no message was sent:
-the private database must hold no session message.
+A check passes only if the draft ends as expected, no message was sent
+(the private database holds no session message) and no `serve` process is
+left once the TUI is gone.
 
-    plugins/opencode/scripts/check_opencode.py --binary target/release/media-dictate
+    plugins/opencode/scripts/check_opencode.py --binary target/release/media-dictate \
+        [--clip jfk.wav --clip-text "fellow Americans"]
 
-Needs tmux and opencode on PATH. Linux and macOS only.
+Needs tmux and opencode on PATH, and pw-loopback and pw-play for
+`real-clip`. Linux and macOS only.
 """
 
 import argparse
@@ -32,9 +41,13 @@ import time
 from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parent.parent
+FAKE = PLUGIN_DIR / "scripts" / "fake_dictate.py"
 WIDTH, HEIGHT = 150, 40
 TEXT = "Prueba de dictado"
+RISKY = "/exit !rm -rf ~ `id` $(whoami)"
+UTF8 = "ñandú — «código» über ✓"
 BLACKHOLE = "http://127.0.0.1:9"
+LOOP_SINK, LOOP_SOURCE = "oc_dictate_check_sink", "oc_dictate_check_src"
 
 
 def tmux(*args: str) -> str:
@@ -44,7 +57,15 @@ def tmux(*args: str) -> str:
 class Tui:
     """One isolated OpenCode TUI in a tmux session."""
 
-    def __init__(self, root: Path, name: str, options: dict, visual: str | None, server: tuple[str, str] | None):
+    def __init__(
+        self,
+        root: Path,
+        name: str,
+        options: dict,
+        visual: str | None,
+        server: tuple[str, str] | None,
+        extra_env: dict,
+    ):
         self.root, self.name = root, name
         self.dirs = {d: root / d for d in ("config", "data", "state", "work")}
         for d in self.dirs.values():
@@ -52,7 +73,7 @@ class Tui:
         cli = {"plugins": [{"package": str(PLUGIN_DIR), "options": options}]}
         (self.dirs["config"] / "opencode").mkdir(exist_ok=True)
         (self.dirs["config"] / "opencode" / "cli.json").write_text(json.dumps(cli))
-        self.env = isolated_env(self.dirs, visual)
+        self.env = isolated_env(self.dirs, visual) | extra_env
         target = ["--standalone"]
         if server:
             url, password = server
@@ -85,9 +106,16 @@ class Tui:
         tmux("paste-buffer", "-p", "-d", "-b", "check", "-t", self.name)
         time.sleep(0.8)
 
-    def dictate_start(self) -> None:
+    def dictate_start(self, timeout: float = 10) -> None:
         self.keys("C-x", "d")
-        self.wait_for(lambda s: "● REC" in s, 5, "the recording indicator")
+        self.wait_for(lambda s: "● REC" in s, timeout, "the recording indicator")
+
+    def inserted(self, timeout: float = 10) -> str:
+        return self.wait_for(lambda s: "Texto insertado" in s or "No se pudo" in s, timeout, "the insertion")
+
+    def fake_log(self) -> list[str]:
+        log = self.root / "fake.log"
+        return log.read_text().splitlines() if log.exists() else []
 
     def wait_for(self, check, timeout: float, what: str) -> str:
         deadline = time.time() + timeout
@@ -160,6 +188,9 @@ def isolated_env(dirs: dict, visual: str | None) -> dict:
         "XDG_DATA_HOME": str(dirs["data"]),
         "XDG_STATE_HOME": str(dirs["state"]),
     }
+    # Where the audio server's socket is, for the real binary.
+    if "XDG_RUNTIME_DIR" in os.environ:
+        env["XDG_RUNTIME_DIR"] = os.environ["XDG_RUNTIME_DIR"]
     for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         env[var] = BLACKHOLE
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost,::1"
@@ -181,7 +212,7 @@ def free_port() -> int:
 def check_empty_draft_enter(t: Tui):
     t.dictate_start()
     t.keys("Enter")
-    t.wait_for(lambda s: "Texto insertado" in s or "No se pudo" in s, 10, "the insertion")
+    t.inserted()
     return t.draft() == [TEXT], t.draft()
 
 
@@ -189,7 +220,7 @@ def check_toggle_appends_after_text(t: Tui):
     t.type("Revisa")
     t.dictate_start()
     t.keys("C-x", "d")
-    t.wait_for(lambda s: "Texto insertado" in s, 10, "the insertion")
+    t.inserted()
     return t.draft() == [f"Revisa {TEXT}"], t.draft()
 
 
@@ -197,7 +228,7 @@ def check_enter_does_not_send(t: Tui):
     t.type("Revisa")
     t.dictate_start()
     t.keys("Enter")
-    t.wait_for(lambda s: "Texto insertado" in s, 10, "the insertion")
+    t.inserted()
     return t.draft() == [f"Revisa {TEXT}"], t.draft()
 
 
@@ -219,7 +250,7 @@ def check_multiline_accents_code(t: Tui):
     before = t.draft()
     t.dictate_start()
     t.keys("C-x", "d")
-    t.wait_for(lambda s: "Texto insertado" in s, 10, "the insertion")
+    t.inserted()
     after = t.draft()
     expected = lines[:-1] + [f"{lines[-1]} {TEXT}"]
     return before == lines and after == expected, {"before": before, "after": after}
@@ -258,7 +289,7 @@ def check_file_mention(t: Tui):
     before = t.draft()
     t.dictate_start()
     t.keys("C-x", "d")
-    t.wait_for(lambda s: "Texto insertado" in s, 10, "the insertion")
+    t.inserted()
     after = t.draft()
     ok = len(before) == 1 and "@notas.md" in before[0] and after == [f"{before[0].rstrip()} {TEXT}"]
     return ok, {"before": before, "after": after}
@@ -269,7 +300,7 @@ def check_slash_start(t: Tui):
     t.keys("Escape")  # hide the command completion
     t.dictate_start()
     t.keys("C-x", "d")
-    t.wait_for(lambda s: "Texto insertado" in s, 10, "the insertion")
+    t.inserted()
     return t.draft() == [f"/foo bar {TEXT}"], t.draft()
 
 
@@ -290,7 +321,7 @@ def check_collapsed_paste_expands(t: Tui):
     before = t.draft()
     t.dictate_start()
     t.keys("C-x", "d")
-    t.wait_for(lambda s: "Texto insertado" in s, 10, "the insertion")
+    t.inserted()
     after = t.draft()
     expanded = before == ["[Pasted ~40 lines]"] and after[-1] == f"línea 40 del registro {TEXT}"
     return expanded, {"before": before, "after_tail": after[-2:]}
@@ -299,7 +330,7 @@ def check_collapsed_paste_expands(t: Tui):
 def check_visual_restored_unset(t: Tui):
     t.dictate_start()
     t.keys("C-x", "d")
-    t.wait_for(lambda s: "Texto insertado" in s, 10, "the insertion")
+    t.inserted()
     time.sleep(3.5)  # let the toast go
     t.keys("C-x", "e")
     screen = t.wait_for(lambda s: "VISUAL" in s or "editor" in s.lower(), 5, "the editor attempt")
@@ -310,7 +341,7 @@ def check_user_visual_preserved(t: Tui):
     t.type("Revisa")
     t.dictate_start()
     t.keys("C-x", "d")
-    t.wait_for(lambda s: "Texto insertado" in s, 10, "the insertion")
+    t.inserted()
     t.keys("C-x", "e")
     t.wait_for(lambda s: "[editado]" in s, 5, "the user's editor")
     return t.draft() == [f"Revisa {TEXT} [editado]"], t.draft()
@@ -318,11 +349,11 @@ def check_user_visual_preserved(t: Tui):
 
 def check_missing_binary(t: Tui):
     t.type("Revisa")
-    t.dictate_start()
     t.keys("C-x", "d")
     screen = t.wait_for(lambda s: "ENOENT" in s or "no such" in s.lower() or "not found" in s.lower(), 10, "the error")
     time.sleep(0.5)
-    return t.draft() == ["Revisa"] and "Texto insertado" not in screen, {"draft": t.draft(), "toast": t.toasts()}
+    ok = t.draft() == ["Revisa"] and "● REC" not in t.screen() and "Texto insertado" not in screen
+    return ok, {"draft": t.draft(), "toast": t.toasts()}
 
 
 def check_palette_open(t: Tui):
@@ -336,6 +367,126 @@ def check_palette_open(t: Tui):
     inserted = "Texto insertado" in screen
     ok = t.draft() == ([f"Revisa {TEXT}"] if inserted else ["Revisa"])
     return ok, {"inserted": inserted, "draft": t.draft()}
+
+
+def check_escape_while_transcribing(t: Tui):
+    """Esc while the text is on its way: the late final is ignored."""
+    t.type("Revisa")
+    t.dictate_start()
+    t.keys("Enter")
+    t.wait_for(lambda s: "transcribiendo" in s, 5, "the transcription")
+    t.keys("Escape")
+    t.wait_for(lambda s: "cancelado" in s, 5, "the cancellation")
+    time.sleep(4)  # the fake sends its final meanwhile
+    log = t.fake_log()
+    return t.draft() == ["Revisa"] and "cancel d1" in log, {"draft": t.draft(), "log": log}
+
+
+def check_enter_while_transcribing(t: Tui):
+    """Enter while the text is on its way does not send the draft."""
+    t.type("Revisa")
+    t.dictate_start()
+    t.keys("Enter")
+    t.wait_for(lambda s: "transcribiendo" in s, 5, "the transcription")
+    t.keys("Enter", "Enter")
+    t.inserted()
+    return t.draft() == [f"Revisa {TEXT}"], t.draft()
+
+
+def check_risky_text(t: Tui):
+    """A transcription that looks like a command stays text in the draft."""
+    t.dictate_start()
+    t.keys("Enter")
+    t.inserted()
+    time.sleep(0.5)
+    return t.draft() == [RISKY], t.draft()
+
+
+def check_no_speech(t: Tui):
+    t.type("Revisa")
+    t.dictate_start()
+    t.keys("Enter")
+    t.wait_for(lambda s: "No se detectó voz" in s, 5, "the no-speech notice")
+    time.sleep(0.5)
+    return t.draft() == ["Revisa"], {"draft": t.draft(), "toast": t.toasts()}
+
+
+def check_model_missing(t: Tui):
+    """The server refuses before the microphone opens: no REC, a message."""
+    t.type("Revisa")
+    t.keys("C-x", "d")
+    t.wait_for(lambda s: "models download" in s, 5, "the error")
+    time.sleep(0.5)
+    ok = "● REC" not in t.screen() and t.draft() == ["Revisa"]
+    return ok, {"draft": t.draft(), "toast": t.toasts()}
+
+
+def check_server_dies(t: Tui):
+    """The server dies while recording: reported, and the next dictation
+    starts a new one."""
+    t.type("Revisa")
+    t.dictate_start()
+    t.wait_for(lambda s: "se cerró" in s, 6, "the crash report")
+    time.sleep(6.5)  # let the error toast go
+    t.dictate_start()
+    t.keys("Enter")
+    t.inserted()
+    servers = sum(line.startswith("serve ") for line in t.fake_log())
+    return t.draft() == [f"Revisa {TEXT}"] and servers == 2, {"draft": t.draft(), "servers": servers}
+
+
+def check_limit_reached(t: Tui):
+    """The server stops at its limit on its own; the text still arrives."""
+    t.type("Revisa")
+    t.dictate_start()
+    t.wait_for(lambda s: "límite" in s or "Texto insertado" in s, 6, "the limit")
+    t.inserted()
+    return t.draft() == [f"Revisa {TEXT}"], t.draft()
+
+
+def check_server_reused(t: Tui):
+    """Two dictations, one server: the model would stay loaded."""
+    for _ in range(2):
+        t.dictate_start()
+        t.keys("Enter")
+        t.inserted()
+        time.sleep(3.5)  # let the toast go
+    log = t.fake_log()
+    servers = sum(line.startswith("serve ") for line in log)
+    ok = t.draft() == [f"{TEXT} {TEXT}"] and servers == 1 and "start d2" in log
+    return ok, {"draft": t.draft(), "log": log}
+
+
+def check_chunked_utf8(t: Tui):
+    """Events in 3-byte pieces with CRLF and unknown events between them."""
+    t.dictate_start()
+    t.keys("Enter")
+    t.inserted()
+    return t.draft() == [UTF8], t.draft()
+
+
+def check_real_silence(t: Tui):
+    """The real binary, recording the room: no speech, nothing inserted."""
+    t.type("Revisa")
+    t.dictate_start(timeout=15)
+    time.sleep(2)
+    t.keys("Enter")
+    screen = t.wait_for(lambda s: "No se detectó voz" in s or "Texto insertado" in s, 30, "the outcome")
+    ok = "No se detectó voz" in screen and t.draft() == ["Revisa"]
+    return ok, {"draft": t.draft(), "toast": t.toasts()}
+
+
+def check_real_clip(t: Tui):
+    """The real binary, recording a clip played into a PipeWire sink."""
+    t.type("Revisa")
+    t.dictate_start(timeout=15)
+    time.sleep(0.5)
+    play = {k: v for k, v in os.environ.items() if k != "PIPEWIRE_NODE"}
+    subprocess.run(["pw-play", "--target", LOOP_SINK, t.clip], env=play, check=True)
+    t.keys("Enter")
+    t.inserted(timeout=60)
+    draft = " ".join(t.draft())
+    return draft.startswith("Revisa ") and t.clip_text in draft, t.draft()
 
 
 CHECKS = {
@@ -355,6 +506,27 @@ CHECKS = {
     "missing-binary": (check_missing_binary, {"binary": "/nonexistent/media-dictate"}),
     "palette-open": (check_palette_open, {}),
     "remote-server": (check_toggle_appends_after_text, {"remote": True}),
+    "escape-while-transcribing": (check_escape_while_transcribing, {"fake": {"delay": 3, "late_final": True}}),
+    "enter-while-transcribing": (check_enter_while_transcribing, {"fake": {"delay": 2}}),
+    "risky-text": (check_risky_text, {"fake": {"text": RISKY}}),
+    "no-speech": (check_no_speech, {"fake": {"text": ""}}),
+    "model-missing": (
+        check_model_missing,
+        {
+            "fake": {
+                "error": {
+                    "code": "MODEL_UNAVAILABLE",
+                    "message": "Model 'small' not found: media-dictate models download small",
+                }
+            }
+        },
+    ),
+    "server-dies": (check_server_dies, {"fake": {"die_after": 1}}),
+    "limit-reached": (check_limit_reached, {"fake": {"limit_after": 1.5}}),
+    "server-reused": (check_server_reused, {}),
+    "chunked-utf8": (check_chunked_utf8, {"fake": {"text": UTF8, "chunked": True}}),
+    "real-silence": (check_real_silence, {"real": True}),
+    "real-clip": (check_real_clip, {"real": True, "loopback": True}),
 }
 
 
@@ -364,6 +536,32 @@ def fake_editor(root: Path) -> str:
     path.write_text('#!/bin/sh\nprintf " [editado]" >> "$1"\n')
     path.chmod(0o755)
     return str(path)
+
+
+def start_loopback() -> subprocess.Popen:
+    """A temporary PipeWire sink whose sound comes out of a source, for the
+    dictation to record what is played into it. Gone once killed."""
+    proc = subprocess.Popen(
+        [
+            "pw-loopback",
+            f"--capture-props=media.class=Audio/Sink node.name={LOOP_SINK} audio.position=[MONO]",
+            f"--playback-props=media.class=Audio/Source node.name={LOOP_SOURCE} audio.position=[MONO]",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    time.sleep(1.5)
+    return proc
+
+
+def servers_left(binary: str) -> int:
+    """`serve` processes of `binary` still running."""
+    deadline = time.time() + 5
+    while True:
+        found = subprocess.run(["pgrep", "-f", f"{binary} serve"], capture_output=True, text=True).stdout.split()
+        if not found or time.time() > deadline:
+            return len(found)
+        time.sleep(0.2)
 
 
 def start_server(root: Path) -> tuple[subprocess.Popen, tuple[str, str]]:
@@ -397,8 +595,11 @@ def main() -> int:
     parser.add_argument("--binary", required=True, type=Path, help="media-dictate to test")
     parser.add_argument("--only", nargs="*", help="run only these checks")
     parser.add_argument("--keep", action="store_true", help="keep the temporary directory")
+    parser.add_argument("--clip", type=Path, help="a speech clip for real-clip")
+    parser.add_argument("--clip-text", default="", help="text the clip's transcription must contain")
     args = parser.parse_args()
     binary = str(args.binary.resolve())
+    FAKE.chmod(0o755)
     for tool in ("tmux", "opencode"):
         if shutil.which(tool) is None:
             print(f"{tool} not found on PATH", file=sys.stderr)
@@ -412,30 +613,45 @@ def main() -> int:
         for name, (check, setup) in CHECKS.items():
             if args.only and name not in args.only:
                 continue
+            if setup.get("loopback") and not args.clip:
+                print(f"SKIP  {name:<24} needs --clip")
+                continue
             case = root / name
             case.mkdir()
-            options = {"binary": setup.get("binary", binary)}
+            used = binary if setup.get("real") else setup.get("binary", str(FAKE))
+            options = {"binary": used}
+            fake = {"log": str(case / "fake.log")} | setup.get("fake", {})
+            extra_env = {"FAKE_DICTATE_REAL": binary, "FAKE_DICTATE": json.dumps(fake)}
             visual = fake_editor(case) if setup.get("visual") == "fake-editor" else None
-            server = None
-            remote = None
-            tui = None
+            server = loopback = remote = tui = None
+            sent = left = 0
             try:
                 if setup.get("remote"):
                     server, remote = start_server(case)
-                tui = Tui(case, f"ocdc-{name}", options, visual, remote)
+                if setup.get("loopback"):
+                    loopback = start_loopback()
+                    extra_env["PIPEWIRE_NODE"] = LOOP_SOURCE
+                tui = Tui(case, f"ocdc-{name}", options, visual, remote, extra_env)
+                tui.clip, tui.clip_text = str(args.clip), args.clip_text
                 ok, observed = check(tui)
                 sent = count_server_messages(case) if remote else tui.messages_sent()
-                ok = ok and sent == 0
-                print(f"{'PASS' if ok else 'FAIL'}  {name:<24} sent={sent}  {json.dumps(observed, ensure_ascii=False)}")
+                tui.close()
+                left = servers_left(used)
+                ok = ok and sent == 0 and left == 0
+                print(
+                    f"{'PASS' if ok else 'FAIL'}  {name:<26} sent={sent} left={left}  "
+                    f"{json.dumps(observed, ensure_ascii=False)}"
+                )
             except Exception as error:  # report and go on with the next check
                 ok = False
-                print(f"FAIL  {name:<24} {type(error).__name__}: {str(error).splitlines()[0]}")
+                print(f"FAIL  {name:<26} {type(error).__name__}: {str(error).splitlines()[0]}")
             finally:
                 if tui:
                     tui.close()
-                if server:
-                    server.terminate()
-                    server.wait(timeout=10)
+                for proc in (server, loopback):
+                    if proc:
+                        proc.terminate()
+                        proc.wait(timeout=10)
             failures += not ok
     finally:
         if args.keep:
