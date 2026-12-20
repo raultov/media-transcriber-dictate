@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::capture::{CaptureError, Format, Producer, Source};
 
@@ -13,6 +13,8 @@ use super::capture::{CaptureError, Format, Producer, Source};
 const SPEEDUP: f64 = 10.0;
 /// Frames per block, as a sound card delivers about every 10 ms at 48 kHz.
 const BLOCK_FRAMES: usize = 480;
+/// How often an endless source catches up with the clock.
+const ENDLESS_TICK: Duration = Duration::from_millis(5);
 
 /// After how many blocks the source fails, and with what.
 type Failure = (usize, fn() -> CaptureError);
@@ -87,8 +89,8 @@ impl Synthetic {
         self
     }
 
-    /// After the signal, keeps delivering silence in real time until it is
-    /// dropped, like a microphone.
+    /// After the signal, keeps delivering silence until it is dropped, as
+    /// many frames as the clock says, like a microphone.
     pub fn endless(mut self) -> Self {
         self.feed.endless = true;
         self
@@ -106,10 +108,11 @@ impl Synthetic {
 }
 
 impl Feed {
-    /// How long `samples` interleaved samples last, sped up by `speedup`.
-    fn pace(&self, samples: usize, speedup: f64) -> Duration {
+    /// How long `samples` interleaved samples take to deliver, at
+    /// [`SPEEDUP`] times real time.
+    fn pace(&self, samples: usize) -> Duration {
         let frames = samples as f64 / f64::from(self.format.channels.max(1));
-        Duration::from_secs_f64(frames / f64::from(self.format.sample_rate.max(1)) / speedup)
+        Duration::from_secs_f64(frames / f64::from(self.format.sample_rate.max(1)) / SPEEDUP)
     }
 
     fn run(&self, mut producer: Producer) {
@@ -125,13 +128,31 @@ impl Feed {
                 return;
             }
             producer.push(block.iter().copied());
-            std::thread::sleep(self.pace(block.len(), SPEEDUP));
+            std::thread::sleep(self.pace(block.len()));
         }
         self.done.set(true);
-        let silence = vec![0.0; self.block_samples];
-        while self.endless && !self.stop.is_set() {
-            producer.push(silence.iter().copied());
-            std::thread::sleep(self.pace(silence.len(), 1.0));
+        if self.endless {
+            self.run_endless(&mut producer);
+        }
+    }
+
+    /// Silence in real time, paced by the clock rather than by sleeps,
+    /// which overshoot on a busy machine. When stopped, it first delivers
+    /// what was due up to then.
+    fn run_endless(&self, producer: &mut Producer) {
+        let channels = usize::from(self.format.channels.max(1));
+        let rate = f64::from(self.format.sample_rate.max(1));
+        let started = Instant::now();
+        let mut delivered = 0;
+        loop {
+            let due = (started.elapsed().as_secs_f64() * rate) as usize;
+            let frames = due.saturating_sub(delivered);
+            producer.push(std::iter::repeat_n(0.0, frames * channels));
+            delivered += frames;
+            if self.stop.is_set() {
+                return;
+            }
+            std::thread::sleep(ENDLESS_TICK);
         }
     }
 }
