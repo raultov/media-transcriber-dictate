@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
-## [0.1.1] - unreleased
+## [0.1.1] - 2026-12-21
 
 ### Fixed
 
