@@ -1,6 +1,6 @@
 [package]
 name = "media-transcriber-dictate"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Local dictation for terminal coding agents: speech to text on this machine with media-transcriber-core, never sent anywhere"
 license = "MIT"

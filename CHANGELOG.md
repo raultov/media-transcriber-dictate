@@ -4,6 +4,23 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-25
+
+### Added
+
+- `language` and `--language` take several codes, such as `es,en,ru`, to
+  detect the language among them and never write in another one.
+- `serve` remembers the language of the last dictation that left no doubt,
+  and leans towards it unless it clearly hears another. It settles most
+  dictations of a second or two, which a small model could write in a
+  language nobody spoke.
+
+### Changed
+
+- The `language` of the JSON output and of the protocol's `final` is the one
+  of the text, also when it was detected. It used to be `null` then; now it
+  only is when there was no speech to detect it in.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added
