@@ -4,9 +4,9 @@
 Each check starts its own OpenCode TUI in a tmux session and types into it.
 Most checks give the plugin `fake_dictate.py` as its binary: it speaks the
 `serve` protocol with canned answers, so errors, delays and crashes can be
-staged. The `real-*` checks use the real binary; `real-clip` and
-`real-hold-clip` play a clip into a temporary PipeWire sink that the
-dictation records from, and run only with `--clip`.
+staged. The `real-*` checks use the real binary, which records from a
+temporary PipeWire sink and never from the microphone; `real-clip` and
+`real-hold-clip` play a clip into it, and run only with `--clip`.
 
 The TUI is isolated:
 
@@ -24,8 +24,8 @@ and no `serve` process is left once the TUI is gone.
     plugins/opencode/scripts/check_opencode.py --binary target/release/media-dictate \
         [--clip jfk.wav --clip-text "fellow Americans"]
 
-Needs tmux and opencode on PATH, and pw-loopback and pw-play for the clip
-checks. Linux and macOS only.
+Needs tmux and opencode on PATH, and pw-loopback and pw-play for the real
+checks, which are skipped without them. Linux and macOS only.
 """
 
 import argparse
@@ -540,7 +540,7 @@ def check_chunked_utf8(t: Tui):
 
 
 def check_real_silence(t: Tui):
-    """The real binary, recording the room: no speech, nothing inserted."""
+    """The real binary, with nothing to hear: nothing inserted."""
     t.type("Revisa")
     t.dictate_start(timeout=15)
     time.sleep(2)
@@ -553,7 +553,10 @@ def check_real_silence(t: Tui):
 def play_clip(t: Tui) -> None:
     time.sleep(0.5)
     play = {k: v for k, v in os.environ.items() if k != "PIPEWIRE_NODE"}
-    subprocess.run(["pw-play", "--target", LOOP_SINK, t.clip], env=play, check=True)
+    # At full volume, not at the one the desktop remembers for music players:
+    # at zero, the clip would be silence.
+    keep = "{ state.restore-props = false }"
+    subprocess.run(["pw-play", "-P", keep, "--target", LOOP_SINK, t.clip], env=play, check=True)
 
 
 def check_real_clip(t: Tui):
@@ -843,8 +846,8 @@ CHECKS = {
     "server-reused": (check_server_reused, {}),
     "chunked-utf8": (check_chunked_utf8, {"fake": {"text": UTF8, "chunked": True}}),
     "real-silence": (check_real_silence, {"real": True}),
-    "real-clip": (check_real_clip, {"real": True, "loopback": True}),
-    "real-hold-clip": (check_real_hold_clip, {"real": True, "loopback": True}),
+    "real-clip": (check_real_clip, {"real": True, "clip": True}),
+    "real-hold-clip": (check_real_hold_clip, {"real": True, "clip": True}),
 }
 
 
@@ -943,8 +946,11 @@ def main() -> int:
         for name, (check, setup) in CHECKS.items():
             if args.only and name not in args.only:
                 continue
-            if setup.get("loopback") and not args.clip:
+            if setup.get("clip") and not args.clip:
                 print(f"SKIP  {name:<24} needs --clip")
+                continue
+            if setup.get("real") and shutil.which("pw-loopback") is None:
+                print(f"SKIP  {name:<24} needs pw-loopback")
                 continue
             case = root / name
             case.mkdir()
@@ -964,7 +970,7 @@ def main() -> int:
             try:
                 if setup.get("remote"):
                     server, remote = start_server(case)
-                if setup.get("loopback"):
+                if setup.get("real"):
                     loopback = start_loopback()
                     extra_env["PIPEWIRE_NODE"] = LOOP_SOURCE
                 tui = Tui(case, f"ocdc-{name}", options, remote, extra_env, setup.get("config_file", "cli.json"))

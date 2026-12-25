@@ -161,7 +161,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `limit-reached` | The server stops at its limit on its own: the text is inserted |
 | `server-reused` | Two dictations, one server process |
 | `chunked-utf8` | Events written 3 bytes at a time with CRLF and unknown events between them; `ñandú — «código» über ✓` inserted intact |
-| `real-silence` | Real binary, 2 s of a quiet room: «No se detectó voz», draft unchanged |
+| `real-silence` | Real binary, 2 s of silence: «No se detectó voz», draft unchanged |
 | `real-clip` | Real binary, `jfk.wav` played into a PipeWire sink: `Revisa And so, my fellow Americans, ask not…` |
 | `real-hold-clip` | The same, holding Space while it plays |
 
