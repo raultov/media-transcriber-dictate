@@ -20,7 +20,8 @@ pub const DEFAULT_LANGUAGE: &str = "auto";
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Spoken language: an ISO-639 code, or `auto`.
+    /// Spoken language: an ISO-639 code, `auto`, or several codes separated
+    /// by commas to detect it among them.
     pub language: Option<String>,
     /// A model name, or the absolute path to a GGML file.
     pub model: Option<String>,

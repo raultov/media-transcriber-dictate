@@ -160,13 +160,14 @@ cargo install --path . --locked
 ```bash
 media-dictate doctor                  # is this machine ready to dictate?
 media-dictate models download base    # unless media-transcriber-mcp has it already
-media-dictate record --language es    # speak; Enter stops, Esc cancels
+media-dictate record                  # speak; Enter stops, Esc cancels
 ```
 
 ## Dictate
 
 ```bash
 media-dictate record                          # language detected, model `base`
+media-dictate record -l es,en,ru              # detected among these three
 media-dictate record -l en -m small --output json
 media-dictate record -d "USB Microphone" --seconds 10
 media-dictate devices list                    # `*` marks the system's default input
@@ -190,6 +191,38 @@ On Linux the default input is ALSA's `default`, which PipeWire or
 PulseAudio route to the input chosen in the system settings. If that input
 disappears while recording, PipeWire moves the recording to another input
 without reporting it, so the recording goes on from there.
+
+## Languages
+
+By default the language is detected in each recording. If you switch between
+a few, name them, and no other is considered:
+
+```toml
+# ~/.config/media-transcriber-dictate/config.toml
+language = "es,en,ru"
+```
+
+In a second or two of speech a small model can take a language for another,
+and then it writes in that one. `serve`, which the OpenCode plugin uses, also
+leans towards the language of the last dictation that left no doubt, unless
+it clearly hears a different one. How often `base` gets the language right,
+over 360 recordings in Spanish, English and Russian (304 at 3 s):
+
+| Speech | `auto`, as in 0.1.0 | `es,en,ru` | `serve`, same language as before | `serve`, after changing it |
+|---|---|---|---|---|
+| 1 s | 89 % | 92 % | 97 % | 89 % |
+| 1.5 s | 94 % | 98 % | 99 % | 95 % |
+| 2 s | 98 % | 99 % | 99.7 % | 98 % |
+| 3 s | 99 % | 99.7 % | 99.7 % | 99.5 % |
+
+The recordings are from [FLEURS](https://huggingface.co/datasets/google/fleurs)
+and [MInDS-14](https://huggingface.co/datasets/PolyAI/minds14), both CC BY 4.0,
+cut to their first seconds of speech. The last two columns are with
+`es,en,ru`. `large-v3-turbo-q5_0` got all of 60 right from 1 s on, with
+`auto` too.
+
+Each recording is written in one language: change it between recordings, not
+in the middle of one. English terms in a Spanish sentence are fine.
 
 ## Models
 
@@ -220,7 +253,7 @@ sets takes its default. No other settings file is read, so a repository
 cannot change how you dictate.
 
 ```toml
-language = "es"                # or "auto"
+language = "es,en,ru"          # or "es", or "auto"
 model = "small"                # or an absolute path to a GGML file
 device = "USB Microphone"      # name or id from `devices list`
 max_seconds = 120
@@ -242,8 +275,8 @@ missing and 7 when there is no input, so a script can check.
 ## Output and exit codes
 
 stdout only carries the result: the text, or one line of JSON with
-`--output json`; the JSON of a transcription holds the text, the language
-asked for, the duration, the model, the effective backend, the warnings and
+`--output json`; the JSON of a transcription holds the text, its language,
+the duration, the model, the effective backend, the warnings and
 the timings. Status and warnings go to stderr. whisper.cpp's own
 diagnostics are silenced; `--native-logs` keeps them on stderr.
 
@@ -277,13 +310,13 @@ not a stable interface.
 opencode plugin add @raultov/opencode-media-dictate   # or: npx @raultov/opencode-media-dictate
 ```
 
-The plugin ([`plugins/opencode`](plugins/opencode)) adds `<leader>d` to OpenCode: start
-recording, stop with `<leader>d` or Enter, cancel with Esc. The footer shows
-`● REC` once the microphone is open. The text is appended to the draft
-through OpenCode's external editor, with `media-dictate insert` standing in
-for the editor, so nothing is sent. The plugin runs `media-dictate serve`,
-which keeps the model loaded between dictations and speaks the JSON-lines
-protocol in [`docs/serve-protocol.md`](docs/serve-protocol.md).
+With the plugin ([`plugins/opencode`](plugins/opencode)), hold Space in OpenCode's
+prompt, speak once the footer shows `● REC`, and release it: the text goes in
+at the cursor, and nothing is sent. `/voice tap` changes it to one tap to
+start and another to stop, and `/voice off` leaves only the shortcut,
+`<leader>d`. Esc cancels. The plugin runs `media-dictate serve`, which keeps
+the model loaded between dictations and speaks the JSON-lines protocol in
+[`docs/serve-protocol.md`](docs/serve-protocol.md).
 [`docs/opencode-compatibility.md`](docs/opencode-compatibility.md) explains
 the mechanism, the checked OpenCode versions and the known limitations.
 

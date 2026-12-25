@@ -247,6 +247,8 @@ impl Platform for Local {
 #[derive(Default)]
 struct Whisper {
     engine: Option<(EngineConfig, Engine)>,
+    /// The language of the last dictation that left no doubt about it.
+    heard: Option<String>,
 }
 
 impl Whisper {
@@ -277,8 +279,11 @@ impl Decoder for Whisper {
         samples: Vec<f32>,
         warnings: Vec<String>,
     ) -> Result<Outcome, DictateError> {
+        let mut heard = self.heard.take();
         let engine = self.engine(&job);
-        job.run_on(engine, samples, warnings)
+        let result = job.run_on(engine, samples, warnings, &mut heard);
+        self.heard = heard;
+        result
     }
 
     fn idle(&mut self) {

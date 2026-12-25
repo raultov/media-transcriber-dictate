@@ -1,11 +1,11 @@
 //! Puts dictated text into a client's prompt draft.
 //!
-//! Clients such as OpenCode have no way for a plugin to write into the
-//! draft, but they open it in `VISUAL` or `EDITOR`: they write the draft to a
-//! file, run the editor with that file as its last argument, and take the
+//! Terminal clients open the draft in `VISUAL` or `EDITOR`: they write it to
+//! a file, run the editor with that file as its last argument, and take the
 //! file back when it exits with status 0. `media-dictate insert` stands in
 //! for the editor and only appends the dictated text, so what the user had
-//! written is kept byte for byte and nothing is sent.
+//! written is kept byte for byte and nothing is sent. The OpenCode plugin
+//! worked like this up to 0.1.1; it writes into the prompt itself now.
 
 use std::path::Path;
 

@@ -17,6 +17,8 @@ use crate::models;
 /// What a transcription asks for, wherever the audio comes from.
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'a> {
+    /// A code, `auto`, or several codes separated by commas: see
+    /// [`spoken_language`].
     pub language: &'a str,
     /// A known model name or the path to a GGML file.
     pub model: &'a str,
@@ -31,7 +33,8 @@ pub struct Request<'a> {
 pub struct Outcome {
     /// The text without timestamps; empty when there was no speech.
     pub text: String,
-    /// The requested language, or `null` when it was detected.
+    /// The language of the text: the requested one or the detected one.
+    /// `null` when there was no speech to detect it in.
     pub language: Option<String>,
     pub audio_secs: f64,
     /// File name of the Whisper model.
@@ -55,10 +58,29 @@ pub struct Timings {
 /// vocabulary.
 pub fn decode_options(request: &Request<'_>) -> Result<DecodeOptions, DictateError> {
     Ok(DecodeOptions {
-        language: Language::parse(Some(request.language))?,
+        language: spoken_language(request.language)?,
         initial_prompt: request.prompt.and_then(sanitize_prompt),
         ..DecodeOptions::default()
     })
+}
+
+/// The language setting: one code, `auto`, or the codes of the languages the
+/// user switches between, separated by commas, to detect it among them.
+fn spoken_language(tag: &str) -> Result<Language, DictateError> {
+    if !tag.contains(',') {
+        let language = Language::parse(Some(tag))?;
+        if language == Language::auto() {
+            return Ok(Language::detect::<&str>(&[])?);
+        }
+        return Ok(language);
+    }
+    let codes: Vec<&str> = tag.split(',').map(str::trim).collect();
+    if codes.iter().any(|code| code.eq_ignore_ascii_case("auto")) {
+        return Err(DictateError::InvalidInput(format!(
+            "Invalid language '{tag}': 'auto' goes on its own, or list only the languages to detect"
+        )));
+    }
+    Ok(Language::detect(&codes)?)
 }
 
 /// Transcribes a 16 kHz mono 16-bit WAV file.
@@ -113,20 +135,27 @@ impl Prepared {
     /// come before those of the transcription.
     pub fn run(self, samples: Vec<f32>, warnings: Vec<String>) -> Result<Outcome, DictateError> {
         let mut engine = Engine::new(self.engine_config(None));
-        self.run_on(&mut engine, samples, warnings)
+        self.run_on(&mut engine, samples, warnings, &mut None)
     }
 
     /// [`Prepared::run`] on an engine that may hold the model already. It
     /// must have been created with [`Prepared::engine_config`].
+    ///
+    /// `heard` is the language the user was last heard in without a doubt. It
+    /// decides when a few words are not enough to detect theirs, and it is
+    /// updated when they are.
     pub fn run_on(
-        self,
+        mut self,
         engine: &mut Engine,
         samples: Vec<f32>,
         warnings: Vec<String>,
+        heard: &mut Option<String>,
     ) -> Result<Outcome, DictateError> {
-        let mut all = self.warnings;
-        all.extend(warnings);
-        transcribe_with(engine, &self.model, samples, &self.options, all)
+        if let Some(previous) = heard {
+            self.options.language = self.options.language.with_previous(previous)?;
+        }
+        self.warnings.extend(warnings);
+        transcribe_with(self, engine, samples, heard)
     }
 
     /// The engine this transcription needs, keeping its model for
@@ -147,32 +176,47 @@ impl Prepared {
 
 /// Loads the model, transcribes `samples` and collects what to report.
 fn transcribe_with(
+    prepared: Prepared,
     engine: &mut Engine,
-    model: &ModelSpec,
     samples: Vec<f32>,
-    options: &DecodeOptions,
-    mut warnings: Vec<String>,
+    heard: &mut Option<String>,
 ) -> Result<Outcome, DictateError> {
+    let Prepared {
+        options,
+        model,
+        mut warnings,
+        ..
+    } = prepared;
     let audio_secs = samples.len() as f64 / f64::from(SAMPLE_RATE);
 
     let started = Instant::now();
     if let ModelLoad::Loaded {
         gpu_fallback: Some(reason),
         ..
-    } = engine.load(model)?
+    } = engine.load(&model)?
     {
         warnings.push(reason);
     }
     let load_secs = started.elapsed().as_secs_f64();
 
     let started = Instant::now();
-    let transcript = engine.transcribe(model, Pcm16kMono::try_new(samples)?, options, None)?;
+    let transcript = engine.transcribe(&model, Pcm16kMono::try_new(samples)?, &options, None)?;
     let transcribe_secs = started.elapsed().as_secs_f64();
 
     warnings.extend(transcript.warnings.iter().map(ToString::to_string));
+    let text = transcript.plain_text();
+    let language = match transcript.language {
+        Some(spoken) => {
+            if spoken.certain {
+                *heard = Some(spoken.code.clone());
+            }
+            Some(spoken.code)
+        }
+        None => fixed_language(&options.language),
+    };
     Ok(Outcome {
-        text: transcript.plain_text(),
-        language: requested_language(&options.language),
+        text,
+        language,
         audio_secs,
         model: models::file_label(&model.whisper),
         vad: transcript.vad.is_some(),
@@ -185,8 +229,10 @@ fn transcribe_with(
     })
 }
 
-fn requested_language(language: &Language) -> Option<String> {
-    (*language != Language::auto()).then(|| language.as_str().to_string())
+/// The language that was asked for, unless it was left to detect.
+fn fixed_language(language: &Language) -> Option<String> {
+    let tag = language.as_str();
+    (tag != "auto" && !tag.contains(',')).then(|| tag.to_string())
 }
 
 #[cfg(test)]
@@ -245,10 +291,39 @@ mod tests {
     }
 
     #[test]
-    fn test_requested_language_is_null_when_detected() {
-        assert_eq!(requested_language(&Language::auto()), None);
-        let es = Language::parse(Some("es")).unwrap();
-        assert_eq!(requested_language(&es).as_deref(), Some("es"));
+    fn test_several_languages_are_detected_among() {
+        let options = decode_options(&request("es, EN ,ru")).unwrap();
+        assert_eq!(
+            options.language,
+            Language::detect(&["es", "en", "ru"]).unwrap()
+        );
+        let options = decode_options(&request("AUTO")).unwrap();
+        assert_eq!(options.language, Language::detect::<&str>(&[]).unwrap());
+        // Repeating one code asks for that language.
+        let options = decode_options(&request("es,es")).unwrap();
+        assert_eq!(options.language, Language::parse(Some("es")).unwrap());
+    }
+
+    #[test]
+    fn test_a_bad_list_of_languages_is_invalid_input() {
+        for (tag, reason) in [
+            ("es,spanish", "Invalid language code 'spanish'"),
+            ("es,xx", "Invalid language code 'xx'"),
+            ("es,", "Invalid language code ''"),
+            ("es,auto", "'auto' goes on its own"),
+        ] {
+            let err = decode_options(&request(tag)).unwrap_err();
+            assert_eq!(err.exit(), crate::error::Exit::InvalidInput, "{tag}");
+            assert!(err.to_string().contains(reason), "{tag}: {err}");
+        }
+    }
+
+    #[test]
+    fn test_only_a_fixed_language_is_known_without_speech() {
+        let known = |tag| fixed_language(&spoken_language(tag).unwrap());
+        assert_eq!(known("auto"), None);
+        assert_eq!(known("es,en,ru"), None);
+        assert_eq!(known("es").as_deref(), Some("es"));
     }
 
     #[test]

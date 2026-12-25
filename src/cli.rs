@@ -157,8 +157,9 @@ pub struct TranscribeArgs {
 /// How to transcribe and what to write, wherever the audio comes from.
 #[derive(Args, Debug)]
 pub struct DecodeArgs {
-    /// Spoken language: an ISO-639 code such as `es` or `en`, or `auto` to
-    /// detect it [default: auto]
+    /// Spoken language: an ISO-639 code such as `es`, `auto` to detect it, or
+    /// the ones you switch between, such as `es,en,ru`, to detect it among
+    /// them [default: auto]
     #[arg(short, long)]
     pub language: Option<String>,
     /// Whisper model: base, small, medium or large-v3-turbo-q5_0, or the path

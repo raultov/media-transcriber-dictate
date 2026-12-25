@@ -31,7 +31,7 @@ allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
 
 [dependencies]
-media-transcriber-core = "0.1.1"
+media-transcriber-core = "0.1.2"
 clap = { version = "4.6.0", features = ["derive"] }
 # Microphone capture. On Linux it needs the ALSA headers (libasound2-dev).
 cpal = "0.18.2"
