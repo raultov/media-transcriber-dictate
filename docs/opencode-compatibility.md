@@ -174,6 +174,12 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | 2026-12-20 | 2.6.6 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Packed npm tarball (`--package`): 28 of 28 checks pass, 0 messages sent, 0 servers left |
 | 2026-12-25 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.2.0, packed npm tarball: 43 of 43 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 
+Holding and tapping Space was also checked in two real terminals on a
+virtual X screen, with the X server's own key repeat (500 ms, then every
+30 ms): Terminator 2.1.5 (VTE 0.84) and Warp 0.2026.12.09. In both, the
+recording starts 0.6 s after pressing Space and stops 0.3 s after releasing
+it, and a press of 0.4 s types a space.
+
 ## Known limitations
 
 - **A hold needs the system's key repeat.** With it turned off, or slower

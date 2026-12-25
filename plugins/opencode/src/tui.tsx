@@ -420,31 +420,42 @@ export default Plugin.define({
     }))
 
     const howToStop: Record<Trigger, string> = {
-      shortcut: "Intro para",
-      hold: "suelta Espacio para terminar",
-      tap: "Espacio termina",
+      shortcut: "Intro acaba",
+      hold: "suelta para acabar",
+      tap: "Espacio acaba",
     }
     const label = () => {
       switch (phase()) {
         case "starting":
-          return "◌ abriendo micrófono… · Esc cancela"
+          return "◌ abriendo micrófono…"
         case "recording":
-          return `● REC ${clock(now() - startedAt())} · ${howToStop[trigger()]} · Esc cancela`
+          return `● REC ${clock(now() - startedAt())} · ${howToStop[trigger()]}`
         case "transcribing":
-          return "transcribiendo… · Esc cancela"
+          return "transcribiendo…"
         default:
           // Until it is used for the first time, or turned off.
           if (voice.used || voice.mode === "off" || promptMode() === "shell") return ""
           return voice.mode === "hold" ? "mantén Espacio para dictar" : "toca Espacio para dictar"
       }
     }
+    // One line whatever the width, or the screen would jump as it changes: a
+    // second part that does not fit wraps out of sight.
     const removeStatus = context.ui.slot({
       append: "prompt.footer.status",
       render: (props) => {
         createEffect(() => setPromptMode(props.mode))
         return (
           <Show when={label()}>
-            <text fg={context.theme.text.base}>{label()}</text>
+            <box flexDirection="row" flexWrap="wrap" flexShrink={1} height={1} overflow="hidden">
+              <text wrapMode="none" fg={context.theme.text.base}>
+                {label()}
+              </text>
+              <Show when={phase() !== "idle"}>
+                <text wrapMode="none" fg={context.theme.text.base}>
+                  {" · Esc cancela"}
+                </text>
+              </Show>
+            </box>
           </Show>
         )
       },

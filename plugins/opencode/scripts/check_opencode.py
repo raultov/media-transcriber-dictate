@@ -580,16 +580,17 @@ def check_real_hold_clip(t: Tui):
 
 def check_hold_space(t: Tui):
     """Held, Space records; released, the text goes in, with none of the
-    spaces the key typed before it was known to be held."""
+    spaces the key typed before it was known to be held. The footer says how
+    to end in one line: with two, the whole screen would jump."""
     hinted = HINT in t.screen()
     t.type("Revisa")
     with t.holding_space():
-        how = "suelta Espacio" in t.recording()
+        how = "suelta para acabar · Esc cancela" in t.recording()
         time.sleep(0.8)
     t.inserted()
     t.type("x")
     ok = hinted and how and HINT not in t.screen() and t.draft() == [f"Revisa {TEXT}x"]
-    return ok, {"draft": t.draft(), "hint_before": hinted}
+    return ok, {"draft": t.draft(), "hint_before": hinted, "one_line": how}
 
 
 def check_hold_at_cursor(t: Tui):
@@ -697,7 +698,7 @@ def check_tap_mode(t: Tui):
     types, and held it dictates too."""
     t.voice("tap")
     t.keys("Space")
-    how = "Espacio termina" in t.recording()
+    how = "Espacio acaba" in t.recording()
     time.sleep(1)
     t.keys("Space")
     t.inserted()
