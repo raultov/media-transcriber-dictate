@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """A stand-in for media-dictate in the plugin checks.
 
-`serve` speaks protocol version 1 with canned answers; any other command,
-such as `insert`, runs the real binary named by FAKE_DICTATE_REAL, so the
-text reaches the draft exactly as it would.
+`serve`, the only command the plugin runs, speaks protocol version 1 with
+canned answers.
 
 FAKE_DICTATE holds a JSON object with the behaviour, all keys optional:
 
     text         the final text (default "Prueba de dictado")
+    language     the final's language (default none)
     warnings     the final's warnings
+    open_delay   seconds the microphone takes to open
     delay        seconds between `processing` and `final`
     error        {"code", "message"}: the answer to every `start`
     die_after    seconds after `recording` to exit with status 3, in the
@@ -77,6 +78,14 @@ class Fake:
             self.emit(type="error", id=id, code="BUSY", message="A dictation is already recording")
             return
         self.recording = id
+        if seconds := self.config.get("open_delay"):
+            self.later(seconds, self.opened, id)
+        else:
+            self.opened(id)
+
+    def opened(self, id: str) -> None:
+        if self.recording != id:
+            return
         self.emit(type="recording", id=id, device="Fake microphone", sample_rate=48000, channels=1)
         if (seconds := self.config.get("die_after")) and self.first_server():
             self.later(seconds, os._exit, 3)
@@ -99,7 +108,7 @@ class Fake:
             type="final",
             id=id,
             text=self.config.get("text", TEXT),
-            language=None,
+            language=self.config.get("language"),
             audio_secs=2.0,
             model="ggml-fake.bin",
             vad=True,
@@ -134,9 +143,8 @@ class Fake:
 
 
 def main() -> None:
-    if sys.argv[1:2] != ["serve"]:
-        real = os.environ["FAKE_DICTATE_REAL"]
-        os.execv(real, [real, *sys.argv[1:]])
+    if sys.argv[1:] != ["serve"]:
+        sys.exit(f"unexpected arguments: {sys.argv[1:]}")
     Fake(json.loads(os.environ.get("FAKE_DICTATE", "{}"))).serve()
 
 

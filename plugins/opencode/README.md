@@ -4,7 +4,7 @@ Dictate into the OpenCode prompt. The audio is transcribed on this machine by
 `media-dictate`; the text lands in the draft and nothing is sent until you
 press Enter.
 
-Checked on OpenCode 2.6.6 on Ubuntu 26.04.
+Checked on OpenCode 2.6.7 on Ubuntu 26.04.
 
 ## Install
 
@@ -51,22 +51,53 @@ terminal-only plugin also stays active against a remote server:
 
 | Option | Default | Meaning |
 |---|---|---|
-| `binary` | found as above | The binary. Its path may not contain a space: OpenCode splits `VISUAL` on spaces |
-| `bind` | `<leader>d` | The key that starts and stops dictation |
+| `binary` | found as above | The binary |
+| `bind` | `<leader>d` | A shortcut that starts and stops dictation, besides Space |
 | `language`, `model`, `device` | media-dictate's settings | Override `~/.config/media-transcriber-dictate/config.toml` for OpenCode only |
 
 ## Use
 
+**Hold Space**, wait for `● REC` in the prompt footer, speak, and release it.
+The text goes in at the cursor, and nothing is sent until you press Enter. A
+short press still types a space.
+
 | Key | Action |
 |---|---|
+| Hold Space | Record while it is held; insert when it is released |
 | `<leader>d` (`Ctrl+X`, `D`), palette **Dictar**, or `/dictate` on an empty prompt | Start recording |
-| `<leader>d` or Enter while recording | Stop and insert at the end of the draft |
-| Esc while recording or transcribing | Cancel |
+| `<leader>d` or Enter while recording | Stop and insert |
+| Esc while recording or transcribing | Cancel, and leave the draft as it was |
 
-The prompt footer shows `◌ abriendo micrófono…` until the microphone is
-open, then `● REC 0:03`: start speaking then. While the text is on its way it
-shows `transcribiendo…`, and Enter does nothing, so the draft cannot be sent
-without the dictation. Dictation is refused in shell mode.
+`/voice` chooses what Space does, as in Claude Code, and remembers it:
+
+| Command | Space |
+|---|---|
+| `/voice hold` | Dictates while it is held. The default |
+| `/voice tap` | On an empty prompt, one tap starts and another stops, with no wait to start. With text in the prompt, hold it |
+| `/voice off` | Only types spaces |
+| `/voice` | Asks which of them |
+
+A held key is told by the system's key repeat, so recording starts about
+half a second after pressing it. The footer shows `◌ abriendo micrófono…`
+until the microphone is open, then `● REC 0:03`: start speaking then. While
+the text is on its way it shows `transcribiendo…`, and Enter does nothing,
+so the draft cannot be sent without the dictation. Hold Space again
+meanwhile to go on with the next sentence. Dictation is refused in shell
+mode.
+
+### Languages
+
+The language is detected in each dictation, and the notice says which one it
+heard. If you switch between a few, name them once in
+`~/.config/media-transcriber-dictate/config.toml`, and no other will be
+considered:
+
+```toml
+language = "es,en,ru"
+```
+
+See [Languages](https://github.com/raultov/media-transcriber-dictate#languages)
+in the main README. The list needs `media-dictate` 0.2.0.
 
 The plugin starts `media-dictate serve` the first time you dictate and keeps
 it until OpenCode exits, so the model stays loaded between dictations. How

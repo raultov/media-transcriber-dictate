@@ -24,7 +24,14 @@ export type ServerEvent =
   | { readonly type: "incompatible"; readonly version: unknown }
   | { readonly type: "recording"; readonly id: string; readonly device: string }
   | { readonly type: "processing"; readonly id: string; readonly limitReached: boolean }
-  | { readonly type: "final"; readonly id: string; readonly text: string; readonly warnings: readonly string[] }
+  | {
+      readonly type: "final"
+      readonly id: string
+      readonly text: string
+      /** The language of the text, when the server knows it. */
+      readonly language: string | undefined
+      readonly warnings: readonly string[]
+    }
   | { readonly type: "cancelled"; readonly id: string }
   | { readonly type: "error"; readonly id: string | null; readonly code: string; readonly message: string }
 
@@ -90,7 +97,7 @@ export function parseEvent(line: string): ServerEvent | null {
       const warnings = Array.isArray(fields.warnings)
         ? fields.warnings.filter((w): w is string => typeof w === "string")
         : []
-      return { type, id, text: said, warnings }
+      return { type, id, text: said, language: text(fields, "language"), warnings }
     }
     case "cancelled":
       return id === undefined ? null : { type, id }

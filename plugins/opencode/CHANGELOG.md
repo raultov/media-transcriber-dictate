@@ -5,6 +5,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [0.2.0] - unreleased
+
+### Added
+
+- Hold Space to dictate, as in Claude Code: it records while the key is held
+  and inserts the text when it is released. A short press still types a
+  space, and the spaces a held key types before it is told from a short press
+  are taken back. Held again while a text is on its way, it records the next
+  one as soon as that text is in.
+- `/voice hold`, `/voice tap` and `/voice off` choose what Space does;
+  `/voice` alone asks. With `tap`, one tap on an empty prompt starts and
+  another stops. The choice lasts across sessions.
+- The notice says in which language the text was heard, with `media-dictate`
+  0.2.0.
+
+### Changed
+
+- The text goes in at the cursor instead of at the end of the draft, through
+  the prompt's own editor instead of the external one. Collapsed pastes stay
+  collapsed, the screen does not blink, and the path to `media-dictate` may
+  contain spaces.
+
 ## [0.1.1] - 2026-12-21
 
 ### Fixed

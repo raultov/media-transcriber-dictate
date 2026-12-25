@@ -4,31 +4,32 @@
 Each check starts its own OpenCode TUI in a tmux session and types into it.
 Most checks give the plugin `fake_dictate.py` as its binary: it speaks the
 `serve` protocol with canned answers, so errors, delays and crashes can be
-staged, and hands `insert` to the real binary. The `real-*` checks use the
-real binary; `real-clip` plays a clip into a temporary PipeWire sink that
-the dictation records from, and runs only with `--clip`.
+staged. The `real-*` checks use the real binary; `real-clip` and
+`real-hold-clip` play a clip into a temporary PipeWire sink that the
+dictation records from, and run only with `--clip`.
 
 The TUI is isolated:
 
 - throwaway config, data and state directories, with only this plugin;
 - a private server (`--standalone`), or a separate `opencode serve` process
   for the remote check, never the user's background service;
-- no VISUAL or EDITOR unless a check sets one;
+- no VISUAL or EDITOR;
 - every outgoing HTTP(S) request goes to a proxy that does not exist, so a
   prompt submitted by mistake cannot reach a model.
 
-A check passes only if the draft ends as expected, no message was sent
-(the private database holds no session message) and no `serve` process is
-left once the TUI is gone.
+A check passes only if the draft ends as expected, the user's messages in
+the private database are those the check itself sent, almost always none,
+and no `serve` process is left once the TUI is gone.
 
     plugins/opencode/scripts/check_opencode.py --binary target/release/media-dictate \
         [--clip jfk.wav --clip-text "fellow Americans"]
 
-Needs tmux and opencode on PATH, and pw-loopback and pw-play for
-`real-clip`. Linux and macOS only.
+Needs tmux and opencode on PATH, and pw-loopback and pw-play for the clip
+checks. Linux and macOS only.
 """
 
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -37,7 +38,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parent.parent
@@ -50,6 +53,19 @@ RISKY = "/exit !rm -rf ~ `id` $(whoami)"
 UTF8 = "ñandú — «código» über ✓"
 BLACKHOLE = "http://127.0.0.1:9"
 LOOP_SINK, LOOP_SOURCE = "oc_dictate_check_sink", "oc_dictate_check_src"
+HINT = "mantén Espacio para dictar"
+# A plugin that opens a dialog with an input on F9, in any mode: OpenCode's own
+# dialogs open by themselves too, as when a tool asks for permission.
+DIALOG_PLUGIN = """
+export default { id: "check-dialog", setup(context) {
+  context.keymap.layer(() => ({ mode: "global", commands: [
+    { bind: "f9", run: () => void context.ui.dialog.prompt({ title: "Check dialog" }) },
+  ] }))
+} }
+"""
+PIXEL = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
 
 
 def tmux(*args: str) -> str:
@@ -64,7 +80,6 @@ class Tui:
         root: Path,
         name: str,
         options: dict,
-        visual: str | None,
         server: tuple[str, str] | None,
         extra_env: dict,
         config_file: str = "cli.json",
@@ -75,24 +90,30 @@ class Tui:
             d.mkdir(parents=True, exist_ok=True)
         # cli.json for a TUI-only plugin; opencode.json is where
         # `opencode plugin add` puts it.
-        plugins = {"plugins": [{"package": str(PACKAGE_DIR), "options": options}]}
+        plugins = {"plugins": [{"package": str(PACKAGE_DIR), "options": options}, str(dialog_plugin(root))]}
         (self.dirs["config"] / "opencode").mkdir(exist_ok=True)
         (self.dirs["config"] / "opencode" / config_file).write_text(json.dumps(plugins))
-        self.env = isolated_env(self.dirs, visual) | extra_env
+        self.env = isolated_env(self.dirs) | extra_env
+        self.in_server = config_file != "cli.json"
         target = ["--standalone"]
         if server:
             url, password = server
             target = ["--server", url]
             self.env["OPENCODE_PASSWORD"] = password
-        command = " ".join(
+        self.command = " ".join(
             ["env", "-i"]
             + [f"{k}={shell_quote(v)}" for k, v in self.env.items()]
             + ["opencode", *target, str(self.dirs["work"])]
         )
-        tmux("kill-session", "-t", name) if session_exists(name) else None
-        tmux("new-session", "-d", "-s", name, "-x", str(WIDTH), "-y", str(HEIGHT), "-c", str(self.dirs["work"]), command)
+        self.open()
+
+    def open(self) -> None:
+        """Starts the TUI: again, with everything it stored, if it ran before."""
+        self.close()
+        size = ("-x", str(WIDTH), "-y", str(HEIGHT))
+        tmux("new-session", "-d", "-s", self.name, *size, "-c", str(self.dirs["work"]), self.command)
         self.wait_for(lambda s: "ctrl+p commands" in s, 40, "the TUI to start")
-        if config_file != "cli.json":
+        if self.in_server:
             # The server lists the plugin to the TUI once it runs: a moment
             # after the TUI shows.
             time.sleep(2)
@@ -115,12 +136,48 @@ class Tui:
         tmux("paste-buffer", "-p", "-d", "-b", "check", "-t", self.name)
         time.sleep(0.8)
 
+    @contextmanager
+    def holding_space(self, delay: float = 0.5, every: float = 0.03):
+        """Space held down as a terminal sends it: once, after the system's
+        delay again every few milliseconds, and nothing when it is released."""
+        released = threading.Event()
+
+        def repeat() -> None:
+            pause = delay
+            while True:
+                tmux("send-keys", "-t", self.name, "Space")
+                if released.wait(pause):
+                    return
+                pause = every
+
+        thread = threading.Thread(target=repeat)
+        thread.start()
+        try:
+            yield
+        finally:
+            released.set()
+            thread.join()
+
+    def recording(self, timeout: float = 10) -> str:
+        return self.wait_for(lambda s: "● REC" in s, timeout, "the recording indicator")
+
+    def hold_and_say(self) -> None:
+        """Holds Space for as long as it takes to say something."""
+        with self.holding_space():
+            self.recording()
+            time.sleep(0.8)
+
+    def voice(self, mode: str) -> None:
+        self.type(f"/voice {mode}")
+        self.keys("Enter")
+        self.wait_for(lambda s: "Voz:" in s, 5, "the voice mode")
+
     def dictate_start(self, timeout: float = 10) -> None:
         self.keys("C-x", "d")
-        self.wait_for(lambda s: "● REC" in s, timeout, "the recording indicator")
+        self.recording(timeout)
 
     def inserted(self, timeout: float = 10) -> str:
-        return self.wait_for(lambda s: "Texto insertado" in s or "No se pudo" in s, timeout, "the insertion")
+        return self.wait_for(lambda s: "Texto insertado" in s or "No hay un prompt" in s, timeout, "the insertion")
 
     def fake_log(self) -> list[str]:
         log = self.root / "fake.log"
@@ -162,17 +219,8 @@ class Tui:
                 out.append(line[start + 1 :].strip(" ┃"))
         return " ".join(t for t in out if t)
 
-    def messages_sent(self) -> int:
-        db = self.dirs["data"] / "opencode" / "opencode.db"
-        if not db.exists():
-            return 0
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        try:
-            return con.execute("select count(*) from session_message").fetchone()[0]
-        except sqlite3.OperationalError:
-            return 0
-        finally:
-            con.close()
+    def messages_sent(self) -> list[dict]:
+        return user_messages(self.dirs["data"])
 
     def close(self) -> None:
         if session_exists(self.name):
@@ -187,7 +235,22 @@ def shell_quote(value: str) -> str:
     return "'" + value.replace("'", "'\\''") + "'"
 
 
-def isolated_env(dirs: dict, visual: str | None) -> dict:
+def user_messages(data: Path) -> list[dict]:
+    """The messages sent, as OpenCode stored them in `data`."""
+    db = data / "opencode" / "opencode.db"
+    if not db.exists():
+        return []
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        rows = con.execute("select data from session_message where type = 'user' order by seq").fetchall()
+        return [json.loads(row[0]) for row in rows]
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        con.close()
+
+
+def isolated_env(dirs: dict) -> dict:
     env = {
         "HOME": os.environ["HOME"],
         "PATH": os.environ["PATH"],
@@ -203,8 +266,6 @@ def isolated_env(dirs: dict, visual: str | None) -> dict:
     for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         env[var] = BLACKHOLE
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost,::1"
-    if visual:
-        env["VISUAL"] = visual
     return env
 
 
@@ -323,37 +384,41 @@ def check_slash_command(t: Tui):
     return listed and started and t.draft() == [], {"listed": listed, "started": started, "draft": t.draft()}
 
 
-def check_collapsed_paste_expands(t: Tui):
-    """Known limitation, same as OpenCode's own /editor: the round trip
-    through the editor turns a collapsed paste into its text."""
-    t.paste("\n".join(f"línea {i} del registro" for i in range(1, 41)))
+def send_and_read(t: Tui) -> dict:
+    """Sends the draft, which no model gets, and reads what was stored."""
+    t.keys("Enter")
+    deadline = time.time() + 10
+    while not (sent := t.messages_sent()) and time.time() < deadline:
+        time.sleep(0.2)
+    return sent[0]
+
+
+def check_collapsed_paste_kept(t: Tui):
+    """A collapsed paste stays collapsed, and is sent whole with the text."""
+    lines = "\n".join(f"línea {i} del registro" for i in range(1, 41))
+    t.paste(lines)
     before = t.draft()
-    t.dictate_start()
-    t.keys("C-x", "d")
+    t.hold_and_say()
     t.inserted()
     after = t.draft()
-    expanded = before == ["[Pasted ~40 lines]"] and after[-1] == f"línea 40 del registro {TEXT}"
-    return expanded, {"before": before, "after_tail": after[-2:]}
+    sent = send_and_read(t)["text"]
+    ok = before == ["[Pasted ~40 lines]"] and after == [f"[Pasted ~40 lines] {TEXT}"]
+    return ok and sent == f"{lines} {TEXT}", {"before": before, "after": after, "sent_tail": sent[-60:]}
 
 
-def check_visual_restored_unset(t: Tui):
-    t.dictate_start()
-    t.keys("C-x", "d")
+def check_image_kept(t: Tui):
+    """An attached image is still attached once the text is inserted."""
+    image = t.dirs["work"] / "pixel.png"
+    image.write_bytes(PIXEL)
+    t.paste(str(image))
+    before = t.draft()
+    t.hold_and_say()
     t.inserted()
-    time.sleep(3.5)  # let the toast go
-    t.keys("C-x", "e")
-    screen = t.wait_for(lambda s: "VISUAL" in s or "editor" in s.lower(), 5, "the editor attempt")
-    return "Set $VISUAL or $EDITOR" in screen and t.draft() == [TEXT], {"draft": t.draft(), "toast": t.toasts()}
-
-
-def check_user_visual_preserved(t: Tui):
-    t.type("Revisa")
-    t.dictate_start()
-    t.keys("C-x", "d")
-    t.inserted()
-    t.keys("C-x", "e")
-    t.wait_for(lambda s: "[editado]" in s, 5, "the user's editor")
-    return t.draft() == [f"Revisa {TEXT} [editado]"], t.draft()
+    after = t.draft()
+    sent = send_and_read(t)
+    files = [f.get("mime") or f.get("mediaType") or f.get("name") for f in sent["files"]]
+    ok = len(before) == 1 and before[0].startswith("[Image") and after == [f"{before[0]} {TEXT}"] and len(files) == 1
+    return ok, {"before": before, "after": after, "files": files, "text": sent["text"]}
 
 
 def check_missing_binary(t: Tui):
@@ -365,17 +430,17 @@ def check_missing_binary(t: Tui):
     return ok, {"draft": t.draft(), "toast": t.toasts()}
 
 
-def check_palette_open(t: Tui):
+def check_under_dialog(t: Tui):
+    """The text goes into the prompt, not into the dialog over it."""
     t.type("Revisa")
     t.dictate_start()
-    t.keys("C-p")
+    t.keys("F9")
+    t.wait_for(lambda s: "Check dialog" in s, 5, "the dialog")
     t.keys("C-x", "d")
-    screen = t.wait_for(lambda s: "Texto insertado" in s or "No se pudo" in s, 10, "the outcome")
+    t.inserted()
     t.keys("Escape")
     time.sleep(0.5)
-    inserted = "Texto insertado" in screen
-    ok = t.draft() == ([f"Revisa {TEXT}"] if inserted else ["Revisa"])
-    return ok, {"inserted": inserted, "draft": t.draft()}
+    return "Check dialog" not in t.screen() and t.draft() == [f"Revisa {TEXT}"], t.draft()
 
 
 def check_escape_while_transcribing(t: Tui):
@@ -485,17 +550,242 @@ def check_real_silence(t: Tui):
     return ok, {"draft": t.draft(), "toast": t.toasts()}
 
 
+def play_clip(t: Tui) -> None:
+    time.sleep(0.5)
+    play = {k: v for k, v in os.environ.items() if k != "PIPEWIRE_NODE"}
+    subprocess.run(["pw-play", "--target", LOOP_SINK, t.clip], env=play, check=True)
+
+
 def check_real_clip(t: Tui):
     """The real binary, recording a clip played into a PipeWire sink."""
     t.type("Revisa")
     t.dictate_start(timeout=15)
-    time.sleep(0.5)
-    play = {k: v for k, v in os.environ.items() if k != "PIPEWIRE_NODE"}
-    subprocess.run(["pw-play", "--target", LOOP_SINK, t.clip], env=play, check=True)
+    play_clip(t)
     t.keys("Enter")
     t.inserted(timeout=60)
     draft = " ".join(t.draft())
     return draft.startswith("Revisa ") and t.clip_text in draft, t.draft()
+
+
+def check_real_hold_clip(t: Tui):
+    """The same, holding Space while the clip plays."""
+    t.type("Revisa")
+    with t.holding_space():
+        t.recording(timeout=15)
+        play_clip(t)
+    t.inserted(timeout=60)
+    draft = " ".join(t.draft())
+    return draft.startswith("Revisa ") and t.clip_text in draft, t.draft()
+
+
+def check_hold_space(t: Tui):
+    """Held, Space records; released, the text goes in, with none of the
+    spaces the key typed before it was known to be held."""
+    hinted = HINT in t.screen()
+    t.type("Revisa")
+    with t.holding_space():
+        how = "suelta Espacio" in t.recording()
+        time.sleep(0.8)
+    t.inserted()
+    t.type("x")
+    ok = hinted and how and HINT not in t.screen() and t.draft() == [f"Revisa {TEXT}x"]
+    return ok, {"draft": t.draft(), "hint_before": hinted}
+
+
+def check_hold_at_cursor(t: Tui):
+    t.type("Revisa hoy")
+    t.keys("Left", "Left", "Left", "Left", pause=0.1)
+    t.hold_and_say()
+    t.inserted()
+    return t.draft() == [f"Revisa {TEXT} hoy"], t.draft()
+
+
+def check_hold_escape_restores(t: Tui):
+    """Cancelled, the draft is as it was: the space the user typed stays and
+    those of the held key are gone."""
+    seen = []
+    for typed in ("Revisa", " "):
+        t.type(typed)
+        time.sleep(0.8)
+        with t.holding_space():
+            t.recording()
+            t.keys("Escape")
+            t.wait_for(lambda s: "cancelado" in s, 5, "the cancellation")
+        time.sleep(0.6)
+        t.type("|")
+        seen += t.draft()
+        t.keys("BSpace")
+    return seen == ["Revisa|", "Revisa |"], seen
+
+
+def check_hold_too_short(t: Tui):
+    """Released before the microphone opened: cancelled, with the reason."""
+    t.type("Revisa")
+    with t.holding_space():
+        t.wait_for(lambda s: "abriendo" in s, 5, "the microphone opening")
+    t.wait_for(lambda s: "Muy corto" in s, 5, "the notice")
+    time.sleep(2.5)  # the microphone would be open by now
+    log = t.fake_log()
+    ok = t.draft() == ["Revisa"] and "● REC" not in t.screen() and log[-1] == "cancel d1"
+    return ok, {"draft": t.draft(), "log": log}
+
+
+def check_hold_queued(t: Tui):
+    """Held again while the first text is on its way: it records as soon as
+    that text is in."""
+    t.hold_and_say()
+    t.wait_for(lambda s: "transcribiendo" in s, 5, "the transcription")
+    t.hold_and_say()
+    t.wait_for(lambda s: "transcribiendo" in s, 5, "the second transcription")
+    t.wait_for(lambda s: s.count(TEXT) == 2, 10, "both texts")
+    log = [line for line in t.fake_log() if not line.startswith("serve ")]
+    ok = t.draft() == [f"{TEXT} {TEXT}"] and log == ["start d1", "stop d1", "start d2", "stop d2"]
+    return ok, {"draft": t.draft(), "log": log}
+
+
+def check_hold_under_dialog(t: Tui):
+    """A dialog that opens while Space is held gets none of its repeats."""
+    t.type("Revisa")
+    with t.holding_space():
+        t.recording()
+        t.keys("F9")
+        t.wait_for(lambda s: "Check dialog" in s, 5, "the dialog")
+        time.sleep(0.8)
+        t.type("zz")
+    typed = next((line.strip(" ┃█") for line in t.screen().splitlines() if "zz" in line), "")
+    t.inserted()
+    t.keys("Escape")
+    time.sleep(0.5)
+    return typed == "zz" and t.draft() == [f"Revisa {TEXT}"], {"dialog": typed, "draft": t.draft()}
+
+
+def check_hold_elsewhere(t: Tui):
+    """Held in a dialog or in shell mode, Space only types spaces."""
+    t.keys("C-p")
+    with t.holding_space():
+        time.sleep(1.5)
+        in_dialog = t.screen()
+    t.keys("Escape")
+    time.sleep(0.5)
+    t.type("!")
+    t.type("ls")
+    with t.holding_space():
+        time.sleep(1.5)
+        in_shell = t.screen()
+    t.type("x")
+    draft = t.draft()
+    quiet = all(mark not in s for s in (in_dialog, in_shell) for mark in ("● REC", "abriendo"))
+    ok = quiet and draft[0].startswith("ls   ") and draft[0].endswith("x") and t.fake_log() == []
+    return ok, {"draft": draft, "log": t.fake_log()}
+
+
+def check_space_types(t: Tui):
+    """Typed or pasted, spaces are spaces, and no server ever starts."""
+    t.type("a")
+    t.keys("Space", pause=0.15)
+    t.type("b")
+    t.keys("Space", "Space", "Space", pause=0.14)
+    t.type("c" + " " * 12 + "d")  # at once, as an unbracketed paste
+    t.keys("M-Enter")
+    t.paste("e" + " " * 12 + "f")
+    ok = t.draft() == ["a b   c" + " " * 12 + "d", "e" + " " * 12 + "f"] and t.fake_log() == []
+    return ok, {"draft": t.draft(), "log": t.fake_log()}
+
+
+def check_tap_mode(t: Tui):
+    """A tap on an empty prompt starts, another stops; with text, Space
+    types, and held it dictates too."""
+    t.voice("tap")
+    t.keys("Space")
+    how = "Espacio termina" in t.recording()
+    time.sleep(1)
+    t.keys("Space")
+    t.inserted()
+    first = t.draft()
+    time.sleep(0.8)  # nobody types this soon after a tap, but a script does
+    t.keys("Space")
+    t.type("x")
+    second = t.draft()
+    t.hold_and_say()
+    t.wait_for(lambda s: s.count(TEXT) == 2, 10, "the second text")
+    ok = how and first == [TEXT] and second == [f"{TEXT} x"] and t.draft() == [f"{TEXT} x {TEXT}"]
+    return ok, {"first": first, "second": second, "third": t.draft()}
+
+
+def check_tap_long_press(t: Tui):
+    """A tap that lasts too long is one tap: it goes on recording when the
+    key is released, and types nothing."""
+    t.voice("tap")
+    with t.holding_space():
+        t.recording()
+        time.sleep(1.2)
+    time.sleep(1)
+    still = "● REC" in t.screen()
+    with t.holding_space():
+        time.sleep(1.2)
+    t.inserted()
+    t.type("x")
+    return still and t.draft() == [f"{TEXT}x"], {"still_recording": still, "draft": t.draft()}
+
+
+def check_voice_off(t: Tui):
+    t.voice("off")
+    t.type("a")
+    with t.holding_space():
+        time.sleep(1.5)
+    t.type("b")
+    draft = t.draft()
+    ok = len(draft) == 1 and draft[0].startswith("a     ") and draft[0].endswith("b") and t.fake_log() == []
+    t.keys("C-x", "d")  # the shortcut still works
+    t.recording()
+    t.keys("Escape")
+    return ok, {"draft": draft, "log": t.fake_log()}
+
+
+def check_voice_dialog(t: Tui):
+    """`/voice` alone asks, and the answer lasts across restarts."""
+    t.type("/voice")
+    t.keys("Enter")  # picks the completion, which takes arguments
+    t.keys("Enter")
+    screen = t.wait_for(lambda s: "Dictar con Espacio" in s, 5, "the dialog")
+    listed = all(title in screen for title in ("Mantener Espacio", "Tocar Espacio", "Desactivar"))
+    t.keys("Down", "Enter")
+    t.wait_for(lambda s: "Voz: tocar espacio" in s, 5, "the choice")
+    t.open()
+    t.wait_for(lambda s: "toca Espacio para dictar" in s, 5, "the hint of the stored mode")
+    t.type("/voice nada")
+    t.keys("Enter")
+    refused = "no existe" in t.wait_for(lambda s: "no existe" in s or "Voz:" in s, 5, "the refusal")
+    return listed and refused and t.draft() == [], {"listed": listed, "refused": refused, "draft": t.draft()}
+
+
+def check_in_a_session(t: Tui):
+    """The prompt of a session is another one than the start screen's."""
+    t.type("hola")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Ask anything" not in s and "hola" in s, 10, "the session")
+    time.sleep(1)
+    t.type("Revisa")
+    t.hold_and_say()
+    t.inserted()
+    return f"Revisa {TEXT}" in t.screen(), {"screen_has_draft": f"Revisa {TEXT}" in t.screen()}
+
+
+def check_unfocused_terminal(t: Tui):
+    """The text goes in although the user went to another window meanwhile."""
+    t.type("Revisa")
+    t.dictate_start()
+    t.keys("Enter")
+    tmux("send-keys", "-t", t.name, "-l", "\x1b[O")
+    t.inserted()
+    tmux("send-keys", "-t", t.name, "-l", "\x1b[I")
+    return t.draft() == [f"Revisa {TEXT}"], t.draft()
+
+
+def check_language_shown(t: Tui):
+    t.hold_and_say()
+    screen = t.inserted()
+    return "Texto insertado · ruso" in screen, {"toast": t.toasts()}
 
 
 CHECKS = {
@@ -509,11 +799,25 @@ CHECKS = {
     "file-mention": (check_file_mention, {}),
     "slash-start": (check_slash_start, {}),
     "slash-command": (check_slash_command, {}),
-    "collapsed-paste-expands": (check_collapsed_paste_expands, {}),
-    "visual-restored-unset": (check_visual_restored_unset, {}),
-    "user-visual-preserved": (check_user_visual_preserved, {"visual": "fake-editor"}),
+    "collapsed-paste-kept": (check_collapsed_paste_kept, {"sends": 1}),
+    "image-kept": (check_image_kept, {"sends": 1}),
+    "hold-space": (check_hold_space, {}),
+    "hold-at-cursor": (check_hold_at_cursor, {}),
+    "hold-escape-restores": (check_hold_escape_restores, {}),
+    "hold-too-short": (check_hold_too_short, {"fake": {"open_delay": 2}}),
+    "hold-queued": (check_hold_queued, {"fake": {"delay": 2}}),
+    "hold-under-dialog": (check_hold_under_dialog, {}),
+    "hold-elsewhere": (check_hold_elsewhere, {}),
+    "space-types": (check_space_types, {}),
+    "tap-mode": (check_tap_mode, {}),
+    "tap-long-press": (check_tap_long_press, {}),
+    "voice-off": (check_voice_off, {}),
+    "voice-dialog": (check_voice_dialog, {}),
+    "in-a-session": (check_in_a_session, {"sends": 1}),
+    "unfocused-terminal": (check_unfocused_terminal, {"fake": {"delay": 1}}),
+    "language-shown": (check_language_shown, {"fake": {"language": "ru"}}),
     "missing-binary": (check_missing_binary, {"binary": "/nonexistent/media-dictate"}),
-    "palette-open": (check_palette_open, {}),
+    "under-dialog": (check_under_dialog, {}),
     "remote-server": (check_toggle_appends_after_text, {"remote": True}),
     # As `opencode plugin add` installs it: no options reach the plugin, which
     # finds `media-dictate` on PATH.
@@ -539,15 +843,18 @@ CHECKS = {
     "chunked-utf8": (check_chunked_utf8, {"fake": {"text": UTF8, "chunked": True}}),
     "real-silence": (check_real_silence, {"real": True}),
     "real-clip": (check_real_clip, {"real": True, "loopback": True}),
+    "real-hold-clip": (check_real_hold_clip, {"real": True, "loopback": True}),
 }
 
 
-def fake_editor(root: Path) -> str:
-    """A VISUAL that appends ' [editado]', standing for the user's own editor."""
-    path = root / "fake-editor"
-    path.write_text('#!/bin/sh\nprintf " [editado]" >> "$1"\n')
-    path.chmod(0o755)
-    return str(path)
+def dialog_plugin(root: Path) -> Path:
+    package = root / "check-dialog"
+    package.mkdir(exist_ok=True)
+    manifest = {"name": "check-dialog", "type": "module", "exports": {".": "./index.js", "./tui": "./tui.js"}}
+    (package / "package.json").write_text(json.dumps(manifest))
+    (package / "index.js").write_text('export default { id: "check-dialog", setup() {} }\n')
+    (package / "tui.js").write_text(DIALOG_PLUGIN)
+    return package
 
 
 def start_loopback() -> subprocess.Popen:
@@ -587,7 +894,7 @@ def start_server(root: Path) -> tuple[subprocess.Popen, tuple[str, str]]:
     with open(log, "w") as out:
         proc = subprocess.Popen(
             ["opencode", "serve", "--hostname", "127.0.0.1", "--port", str(port)],
-            env=isolated_env(dirs, None),
+            env=isolated_env(dirs),
             cwd=dirs["work"],
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -643,7 +950,7 @@ def main() -> int:
             used = binary if setup.get("real") else setup.get("binary", str(FAKE))
             options = {"binary": used}
             fake = {"log": str(case / "fake.log")} | setup.get("fake", {})
-            extra_env = {"FAKE_DICTATE_REAL": binary, "FAKE_DICTATE": json.dumps(fake)}
+            extra_env = {"FAKE_DICTATE": json.dumps(fake)}
             if setup.get("on_path"):
                 bin_dir = case / "bin"
                 bin_dir.mkdir()
@@ -651,7 +958,6 @@ def main() -> int:
                 extra_env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
                 options = {}
                 used = str(bin_dir / "media-dictate")
-            visual = fake_editor(case) if setup.get("visual") == "fake-editor" else None
             server = loopback = remote = tui = None
             sent = left = 0
             try:
@@ -660,13 +966,13 @@ def main() -> int:
                 if setup.get("loopback"):
                     loopback = start_loopback()
                     extra_env["PIPEWIRE_NODE"] = LOOP_SOURCE
-                tui = Tui(case, f"ocdc-{name}", options, visual, remote, extra_env, setup.get("config_file", "cli.json"))
+                tui = Tui(case, f"ocdc-{name}", options, remote, extra_env, setup.get("config_file", "cli.json"))
                 tui.clip, tui.clip_text = str(args.clip), args.clip_text
                 ok, observed = check(tui)
-                sent = count_server_messages(case) if remote else tui.messages_sent()
+                sent = len(user_messages(case / "server" / "data") if remote else tui.messages_sent())
                 tui.close()
                 left = servers_left(used)
-                ok = ok and sent == 0 and left == 0
+                ok = ok and sent == setup.get("sends", 0) and left == 0
                 print(
                     f"{'PASS' if ok else 'FAIL'}  {name:<26} sent={sent} left={left}  "
                     f"{json.dumps(observed, ensure_ascii=False)}"
@@ -689,19 +995,6 @@ def main() -> int:
             shutil.rmtree(root, ignore_errors=True)
     print(f"{failures} failure(s)")
     return 1 if failures else 0
-
-
-def count_server_messages(case: Path) -> int:
-    db = case / "server" / "data" / "opencode" / "opencode.db"
-    if not db.exists():
-        return 0
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    try:
-        return con.execute("select count(*) from session_message").fetchone()[0]
-    except sqlite3.OperationalError:
-        return 0
-    finally:
-        con.close()
 
 
 if __name__ == "__main__":

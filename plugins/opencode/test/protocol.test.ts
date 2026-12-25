@@ -49,8 +49,8 @@ describe("parseEvent", () => {
       limitReached: true,
     })
     assert.deepEqual(
-      parseEvent('{"v":1,"type":"final","id":"d1","text":"Hola.","warnings":["w",3],"timings":{}}'),
-      { type: "final", id: "d1", text: "Hola.", warnings: ["w"] },
+      parseEvent('{"v":1,"type":"final","id":"d1","text":"Hola.","language":"es","warnings":["w",3],"timings":{}}'),
+      { type: "final", id: "d1", text: "Hola.", language: "es", warnings: ["w"] },
     )
     assert.deepEqual(parseEvent('{"v":1,"type":"cancelled","id":"d1"}'), { type: "cancelled", id: "d1" })
     assert.deepEqual(parseEvent('{"v":1,"type":"error","id":null,"code":"BUSY","message":"m"}'), {
@@ -62,8 +62,14 @@ describe("parseEvent", () => {
   })
 
   test("keeps text that looks like a command as text", () => {
-    const event = parseEvent('{"v":1,"type":"final","id":"d1","text":"/exit !rm -rf ~ $(id)"}')
-    assert.deepEqual(event, { type: "final", id: "d1", text: "/exit !rm -rf ~ $(id)", warnings: [] })
+    const event = parseEvent('{"v":1,"type":"final","id":"d1","text":"/exit !rm -rf ~ $(id)","language":null}')
+    assert.deepEqual(event, {
+      type: "final",
+      id: "d1",
+      text: "/exit !rm -rf ~ $(id)",
+      language: undefined,
+      warnings: [],
+    })
   })
 
   test("reports a ready of another version as incompatible", () => {

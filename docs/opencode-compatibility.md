@@ -9,12 +9,15 @@ the text into the prompt, and which OpenCode versions it has been checked on.
    as its child, with no shell, and keeps it for the session so the model
    stays loaded. They talk in JSON lines: see
    [`serve-protocol.md`](serve-protocol.md).
-2. `<leader>d` sends `start`. The footer says `◌ abriendo micrófono…` until
-   the server answers `recording`, then `● REC 0:03`: the microphone really
-   is open, and the user can speak. The server loads the model meanwhile.
-3. Enter or `<leader>d` send `stop`; the footer says `transcribiendo…`.
-4. The server answers `final` with the text, which the plugin appends to the
-   draft as described below. An empty text inserts nothing.
+2. Holding Space, a tap on it or `<leader>d` send `start`. The footer says
+   `◌ abriendo micrófono…` until the server answers `recording`, then
+   `● REC 0:03`: the microphone really is open, and the user can speak. The
+   server loads the model meanwhile.
+3. Releasing Space, another tap, Enter or `<leader>d` send `stop`; the footer
+   says `transcribiendo…`.
+4. The server answers `final` with the text, which the plugin inserts at the
+   cursor as described below, and a toast says in which language it heard it.
+   An empty text inserts nothing.
 5. Esc sends `cancel`, while recording or transcribing; a result that still
    arrives is ignored.
 
@@ -24,41 +27,69 @@ the server's stdin closes, and it closes the microphone and exits too. Two
 OpenCode sessions each run their own server; under PipeWire both can record
 from the same microphone at once.
 
+## Space as the dictation key
+
+`/voice hold` (the default), `/voice tap` and `/voice off` choose what Space
+does, and `/voice` alone asks. The choice is kept in the plugin's storage,
+which OpenCode shares between its windows and sessions.
+
+A terminal does not say that a key was released. The kitty keyboard protocol
+can, but OpenCode only asks it to disambiguate keys (`CSI > 5 u`), so a held
+Space is the same everywhere: one space, and after the system's delay the
+same space again every 30 to 90 ms. `src/voice.ts` works from that:
+
+| What arrives | What it is |
+|---|---|
+| Two repeats at most 120 ms apart, going on for 50 ms or more | Space is held: the spaces it typed so far are deleted and the dictation starts |
+| No repeat for 250 ms, checked twice in a row | Released: the dictation stops |
+| Spaces slower than that | Typing. Nobody taps a key 8 times a second |
+| Many spaces in the same instant | A paste in a terminal without bracketed paste |
+
+So with the usual 500 ms delay a hold takes a bit over half a second to
+start. A tap has no such wait, and it only starts a dictation on an empty
+prompt, where a leading space is of no use; if it lasts, its repeats are
+ignored. In a dialog, in a completion list and in shell mode Space is never
+taken. While it dictates, on the contrary, it is taken in every mode, so a
+permission request that opens meanwhile gets none of its repeats.
+
+If Space is held while the previous text is still on its way, the recording
+starts as soon as that text is in the draft.
+
 ## How the text reaches the prompt
 
-OpenCode gives plugins no way to write into the prompt draft. Its HTTP API
-only has `POST /api/session/{id}/prompt`, which **sends** the message, so the
-plugin never uses it. What it uses instead is the external editor:
+OpenCode's plugin API has no call to write into the prompt draft, and its
+HTTP API only has `POST /api/session/{id}/prompt`, which **sends** the
+message, so the plugin never uses it. What the plugin context does give is
+the renderer, and `renderer.currentFocusedEditor` is the text editor the
+prompt is made of, the same one the keyboard types into:
 
-1. The plugin sets `VISUAL` to `media-dictate insert <text file>` in its own
-   process, for the length of one command.
-2. It runs the built-in command `prompt.editor` with `keymap.dispatch`.
-3. OpenCode writes the whole draft to a temporary `.md` file, runs `VISUAL`
-   with that file as the last argument, and suspends its screen meanwhile.
-4. `media-dictate insert` appends the text to the draft, separated by a space
-   unless the draft ends in whitespace, and deletes the text file.
-5. On exit status 0, OpenCode puts the file back as the draft. Nothing is
-   sent: the user reviews the text and presses Enter.
-6. The plugin restores `VISUAL` once the text file is gone, or after 5 s if
-   the editor never ran.
+1. When a dictation starts, the plugin keeps that editor, unless a dialog has
+   the focus.
+2. When the text arrives, `src/draft.ts` calls its `insertText`, with a space
+   on either side where the text would touch a word.
+3. If that prompt is gone, because the user went to another session
+   meanwhile, the text goes into the prompt on screen.
 
-What OpenCode 2.6.6 does in `prompt.editor`, read from its binary:
+OpenCode sees it as typed text. What was checked in 2.6.7, by sending the
+draft with no model reachable and reading the stored message:
 
 | Behaviour | Consequence |
 |---|---|
-| Reads `VISUAL`, then `EDITOR`, on every call | The plugin can set it just before the command |
-| Splits the value on spaces and runs it without a shell | The text never goes in the arguments, and neither path may contain a space; the plugin refuses with a message otherwise (an issue for Windows profiles with spaces) |
-| Keeps the draft unless the editor exits with status 0, and ignores an empty file | Every failure of `media-dictate insert` leaves the draft untouched |
-| Replaces the draft with the file and submits nothing | Insertion cannot send a message |
-| Suspends its screen while the editor runs | The screen blinks once per insertion |
-| Does not pass the cursor position | The text always goes at the end of the draft |
+| The text goes in at the cursor, also in the middle of the draft | The user can dictate a fix where it is needed |
+| Collapsed pastes and attached images stay as they are, and are sent whole | Nothing in the draft is lost |
+| It works under a dialog and with the terminal out of focus | The user does not have to wait looking at the prompt |
+| It submits nothing, even if the text starts with `/` or `!` | Insertion cannot send a message or run a command |
+
+Up to version 0.1.1 the plugin used the external editor instead: it ran
+`prompt.editor` with `VISUAL=media-dictate insert <file>`. That only wrote at
+the end of the draft, expanded collapsed pastes and made the screen blink.
 
 ## Using it
 
-`<leader>d` (`Ctrl+X`, `D`) starts recording and the prompt footer shows
-`● REC 0:03 · Intro para · Esc cancela`. `<leader>d` again, or Enter, stops
-and inserts; Esc cancels. The same action is in the command palette as
-**Dictar** and, on an empty prompt, as `/dictate`.
+Hold Space, wait for `● REC`, speak and release it. With `/voice tap`, a tap
+on an empty prompt starts and another stops. `<leader>d` (`Ctrl+X`, `D`),
+the palette entry **Dictar** and, on an empty prompt, `/dictate` also start;
+`<leader>d` or Enter stop. Esc cancels, and leaves the draft as it was.
 
 While dictating, the plugin pushes its own input mode, so Enter and Esc reach
 it instead of submitting the draft or interrupting the session. Typing still
@@ -77,16 +108,16 @@ again.
 through tmux and checks the draft after each scenario. The TUI runs with a
 throwaway configuration, data and state, a private server, and every
 outgoing HTTP(S) request sent to a proxy that does not exist, so a prompt
-submitted by mistake cannot reach a model. A check fails if any message was
-stored in the private database, or if a `serve` process is left once the
-TUI is gone.
+submitted by mistake cannot reach a model. A check fails if the private
+database holds any message the check did not send itself, or if a `serve`
+process is left once the TUI is gone.
 
 Most checks give the plugin `scripts/fake_dictate.py` as its binary. It
 speaks the protocol with canned answers, «Prueba de dictado» by default, so
-delays, errors and crashes can be staged, and hands `insert` to the real
-binary. The `real-*` checks run the real binary with the real models;
-`real-clip` plays a clip into a temporary PipeWire sink that the dictation
-records from.
+delays, errors and crashes can be staged. The `real-*` checks run the real
+binary with the real models; `real-clip` and `real-hold-clip` play a clip
+into a temporary PipeWire sink that the dictation records from. A held Space
+is sent as a terminal does: once, and after 500 ms every 30 ms.
 
 | Check | Expected and observed |
 |---|---|
@@ -100,12 +131,26 @@ records from.
 | `file-mention` | `Lee @notas.md`: the mention is kept as text, text appended |
 | `slash-start` | Draft `/foo bar`: `/foo bar Prueba de dictado` |
 | `slash-command` | `/dictate` is listed, starts recording and leaves the prompt empty |
-| `collapsed-paste-expands` | A collapsed `[Pasted ~40 lines]` comes back as its 40 lines, text appended (see below) |
-| `visual-restored-unset` | Without `VISUAL`, `<leader>e` afterwards says `Set $VISUAL or $EDITOR` |
-| `user-visual-preserved` | With the user's `VISUAL`, `<leader>e` afterwards opens it |
+| `collapsed-paste-kept` | A collapsed `[Pasted ~40 lines]` stays collapsed, text after it; once sent, the message has the 40 lines and the text |
+| `image-kept` | An attached `[Image 1]` stays; once sent, the message has the image and the text |
+| `hold-space` | `Revisa`, Space held, released: `Revisa Prueba de dictado`, with no space of the held key left. The footer's hint goes away |
+| `hold-at-cursor` | Cursor before ` hoy`: `Revisa Prueba de dictado hoy` |
+| `hold-escape-restores` | Esc with Space still held: the draft is as it was, a space typed just before included |
+| `hold-too-short` | Released before the microphone opened: cancelled, «Muy corto», draft unchanged |
+| `hold-queued` | Held again while the first text is on its way: both texts, in order, one server |
+| `hold-under-dialog` | A dialog opens while Space is held: its input gets no space, and the text goes into the prompt |
+| `hold-elsewhere` | Space held in the palette and in shell mode: only spaces, no server started |
+| `space-types` | Spaces typed, repeated quickly and pasted, with and without bracketed paste: only spaces, no server started |
+| `tap-mode` | `/voice tap`: a tap starts, another inserts; with text, a tap types a space and a hold dictates |
+| `tap-long-press` | A tap that lasts over a second is still one tap, and types nothing |
+| `voice-off` | `/voice off`: a held Space types spaces; `<leader>d` still dictates |
+| `voice-dialog` | `/voice` asks; the choice survives a restart; `/voice nada` is refused |
+| `in-a-session` | The same in a session's prompt, which is not the start screen's |
+| `unfocused-terminal` | The terminal loses the focus while transcribing: inserted |
+| `language-shown` | The toast says «Texto insertado · ruso» |
 | `missing-binary` | Wrong `binary` option: error toast, draft unchanged |
-| `palette-open` | Stopping with the command palette open: still inserted, draft correct |
-| `remote-server` | TUI connected with `--server` to `opencode serve` in another process: inserted; the plugin, the editor and the binary run on the client |
+| `under-dialog` | A dialog opens while recording: the text goes into the prompt, not into the dialog |
+| `remote-server` | TUI connected with `--server` to `opencode serve` in another process: inserted; the plugin and the binary run on the client |
 | `opencode-json` | The plugin in `opencode.json`, as `opencode plugin add` puts it, with no options: it finds `media-dictate` on PATH and inserts |
 | `escape-while-transcribing` | Esc while the text is on its way: cancelled, and the final the server still sends is ignored |
 | `enter-while-transcribing` | Enter twice while the text is on its way: nothing sent, text inserted once it arrives |
@@ -118,6 +163,7 @@ records from.
 | `chunked-utf8` | Events written 3 bytes at a time with CRLF and unknown events between them; `ñandú — «código» über ✓` inserted intact |
 | `real-silence` | Real binary, 2 s of a quiet room: «No se detectó voz», draft unchanged |
 | `real-clip` | Real binary, `jfk.wav` played into a PipeWire sink: `Revisa And so, my fellow Americans, ask not…` |
+| `real-hold-clip` | The same, holding Space while it plays |
 
 ### Results
 
@@ -126,23 +172,20 @@ records from.
 | 2026-12-20 | 2.6.6 | Ubuntu 26.04.1 LTS, x86_64 | tmux 3.6 | Phase 4A: 16 of 16 checks pass, 0 messages sent |
 | 2026-12-20 | 2.6.6 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Phase 4B: 27 of 27 checks pass, 0 messages sent, 0 servers left |
 | 2026-12-20 | 2.6.6 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Packed npm tarball (`--package`): 28 of 28 checks pass, 0 messages sent, 0 servers left |
+| 2026-12-25 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.2.0, packed npm tarball: 43 of 43 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 
 ## Known limitations
 
-- **Collapsed pastes are expanded.** After an insertion, a `[Pasted ~N lines]`
-  chip becomes its text. The content sent is the same; only the chip is
-  gone. OpenCode's own `/editor` does the same. A plugin cannot see the chip,
-  so this is fixed only by a draft API in OpenCode.
-- **Text goes at the end**, never at the cursor.
+- **A hold needs the system's key repeat.** With it turned off, or slower
+  than one every 120 ms, use `/voice tap` or `<leader>d`.
 - **Cancelling a transcription does not stop it:** the result is dropped,
   but the server finishes the work before it transcribes the next one.
-- **Not checked yet:** image attachments in the draft (they need an image in
-  the system clipboard, which the harness does not touch); whether a file
-  mention still attaches the file once sent; macOS and Windows; a server on
-  another machine; a person speaking live rather than a clip.
+- **Not checked yet:** whether a file mention still attaches the file once
+  sent; macOS and Windows; a server on another machine.
 
 ## Upstream
 
-A draft API in OpenCode, reading the draft and inserting at the cursor like
-Claude Code's `$.prompt.fill`, would replace the editor round trip and
-remove the first two limitations above. It is not being proposed for now.
+`currentFocusedEditor` is part of OpenTUI's typed renderer, which OpenCode
+hands to plugins, but writing into the prompt through it is not something
+OpenCode documents. A draft API of its own, like Claude Code's
+`$.prompt.fill`, would be firmer ground. It is not being proposed for now.

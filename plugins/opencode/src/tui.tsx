@@ -4,31 +4,37 @@
  * `media-dictate`. Nothing is sent: the text lands in the draft and the user
  * presses Enter.
  *
- * The plugin talks to `media-dictate serve`, started the first time the user
- * dictates. The microphone only opens on `start`, and the footer shows
- * «● REC» once it really is open.
+ * Holding Space records, or tapping it, as `/voice` says; a shortcut starts
+ * and stops too. The plugin talks to `media-dictate serve`, started the first
+ * time the user dictates. The microphone only opens on `start`, and the
+ * footer shows «● REC» once it really is open.
  */
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { Plugin } from "@opencode/plugin/tui"
-import type { Context } from "@opencode/plugin/tui/context"
 import { Show, createEffect, createSignal } from "solid-js"
 import { findBinary } from "./binary.js"
+import { type Editor, eraseSpaces, insertDictation } from "./draft"
 import { PLUGIN_ID } from "./id"
 import { type DictationEvent, DictationServer } from "./server"
+import { SpaceKey, type VoiceMode, isVoiceMode } from "./voice"
 
 type Phase = "idle" | "starting" | "recording" | "transcribing"
 type PromptMode = "normal" | "shell"
+/** What started the dictation, which also ends it. */
+type Trigger = "shortcut" | "hold" | "tap"
 
 /**
  * Input mode pushed from start to the text, so Enter and Escape reach this
  * plugin: Enter never sends the draft before the dictation is in it.
  */
 const RECORDING_MODE = "media-dictate.recording"
-/** How long `media-dictate insert` has to run once the editor command fires. */
-const INSERT_TIMEOUT_MS = 5_000
-const POLL_MS = 50
+/** How often to check whether a held Space was released. */
+const RELEASE_CHECK_MS = 50
+
+const VOICE_MODES: readonly { readonly value: VoiceMode; readonly title: string; readonly description: string }[] = [
+  { value: "hold", title: "Mantener Espacio", description: "habla mientras lo pulsas y suéltalo para insertar" },
+  { value: "tap", title: "Tocar Espacio", description: "con el prompt vacío, un toque empieza y otro termina" },
+  { value: "off", title: "Desactivar", description: "Espacio solo escribe espacios" },
+]
 
 interface Options {
   /**
@@ -85,47 +91,12 @@ function startFailure(binary: string, error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-async function waitUntilGone(path: string, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      await access(path)
-    } catch {
-      return true
-    }
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS))
-  }
-  return false
-}
-
-/**
- * Appends `text` to the prompt draft.
- *
- * OpenCode gives plugins no way to write into the draft, but its
- * `prompt.editor` command opens the draft in `VISUAL` and takes the file
- * back. For the length of one command, `VISUAL` is `media-dictate insert`,
- * which only appends the text and deletes the file holding it. OpenCode
- * splits `VISUAL` on spaces and runs it without a shell, so neither path may
- * contain a space, and the text never travels in the arguments.
- *
- * Returns false when the editor did not run, for example under a dialog.
- */
-async function insertIntoDraft(context: Context, binary: string, text: string): Promise<boolean> {
-  const dir = await mkdtemp(join(tmpdir(), "media-dictate-"))
-  const textFile = join(dir, "text.txt")
-  const previous = process.env.VISUAL
+/** The language of a dictation as the user reads it: `ru` is «ruso». */
+function languageName(code: string): string {
   try {
-    if (/\s/.test(binary) || /\s/.test(textFile)) {
-      throw new Error(`OpenCode splits VISUAL on spaces: ${binary} or ${textFile} has one`)
-    }
-    await writeFile(textFile, text, { mode: 0o600 })
-    process.env.VISUAL = `${binary} insert ${textFile}`
-    context.keymap.dispatch("prompt.editor")
-    return await waitUntilGone(textFile, INSERT_TIMEOUT_MS)
-  } finally {
-    if (previous === undefined) delete process.env.VISUAL
-    else process.env.VISUAL = previous
-    await rm(dir, { recursive: true, force: true })
+    return new Intl.DisplayNames(["es"], { type: "language" }).of(code)?.toLowerCase() ?? code
+  } catch {
+    return code
   }
 }
 
@@ -144,11 +115,22 @@ export default Plugin.define({
     // Which mode the visible prompt is in, as its footer slot reports it. In
     // shell mode the draft is a command, and Enter would run the dictation.
     const [promptMode, setPromptMode] = createSignal<PromptMode>("normal")
+    // Kept across sessions, and shared by the OpenCode windows that are open.
+    const [voice, setVoice] = context.storage.store<{ mode: VoiceMode; used: boolean }>("voice", {
+      initial: { mode: "hold", used: false },
+    })
+    const space = new SpaceKey()
     let popMode: (() => void) | undefined
     let ticker: ReturnType<typeof setInterval> | undefined
+    let releaseCheck: ReturnType<typeof setInterval> | undefined
     /** The dictation in progress; events for any other are stale. */
     let current: string | undefined
     let counter = 0
+    const [trigger, setTrigger] = createSignal<Trigger>("shortcut")
+    /** Space is held for a dictation that waits for the text of the one before. */
+    let queued = false
+    /** The prompt the dictation started from. */
+    let target: (Editor & { readonly isDestroyed: boolean }) | null = null
 
     const toast = (message: string, variant: "info" | "success" | "error" = "info") =>
       context.ui.toast.show({ title: "Dictado", message, variant, duration: variant === "error" ? 6000 : 3000 })
@@ -158,16 +140,32 @@ export default Plugin.define({
       ticker = undefined
     }
 
+    const stopReleaseCheck = () => {
+      if (releaseCheck !== undefined) clearInterval(releaseCheck)
+      releaseCheck = undefined
+    }
+
+    /**
+     * The prompt's editor, if it is what the user types into: not under a
+     * dialog, whose own input would have the focus.
+     */
+    const promptEditor = () => {
+      const mode = context.keymap.mode.current()
+      return mode === "base" || mode === RECORDING_MODE ? context.renderer.currentFocusedEditor : null
+    }
+
     /** Back to idle: leaves the recording mode and forgets the dictation. */
     const finish = () => {
       current = undefined
+      queued = false
       popMode?.()
       popMode = undefined
       stopTicker()
+      stopReleaseCheck()
       setPhase("idle")
     }
 
-    const deliver = async (text: string, warnings: readonly string[]) => {
+    const deliver = (text: string, language: string | undefined, warnings: readonly string[]) => {
       if (warnings.length > 0) toast(warnings.join(". "))
       if (text.trim() === "") {
         toast("No se detectó voz: no se inserta nada")
@@ -177,13 +175,15 @@ export default Plugin.define({
         toast("El prompt ha pasado a modo shell: no se inserta el dictado", "error")
         return
       }
-      try {
-        const inserted = await insertIntoDraft(context, options.binary, text)
-        if (inserted) toast("Texto insertado", "success")
-        else toast("No se pudo abrir el borrador; prueba de nuevo con el prompt visible", "error")
-      } catch (error) {
-        toast(error instanceof Error ? error.message : String(error), "error")
+      // The prompt it started from, even under a dialog; the one on screen if
+      // the user has gone to another session meanwhile.
+      const editor = target && !target.isDestroyed ? target : promptEditor()
+      if (!editor) {
+        toast("No hay un prompt a la vista: no se insertó el dictado", "error")
+        return
       }
+      insertDictation(editor, text)
+      toast(language ? `Texto insertado · ${languageName(language)}` : "Texto insertado", "success")
     }
 
     const onEvent = (event: DictationEvent) => {
@@ -200,10 +200,13 @@ export default Plugin.define({
           setPhase("transcribing")
           if (event.limitReached) toast("Se alcanzó el límite de grabación: transcribiendo")
           break
-        case "final":
+        case "final": {
+          const next = queued
           finish()
-          void deliver(event.text, event.warnings)
+          deliver(event.text, event.language, event.warnings)
+          if (next) startHeld()
           break
+        }
         case "cancelled":
           finish()
           break
@@ -220,13 +223,15 @@ export default Plugin.define({
       toast(`media-dictate se cerró (${reason}); no se insertó nada`, "error")
     })
 
-    const start = async () => {
+    const start = async (by: Trigger) => {
       if (promptMode() === "shell") {
         toast("El dictado no se usa en modo shell: sal con Esc y vuelve a intentarlo", "error")
         return
       }
       const id = `d${++counter}`
       current = id
+      target = promptEditor()
+      setTrigger(by)
       popMode = context.keymap.mode.push(RECORDING_MODE)
       setPhase("starting")
       try {
@@ -250,18 +255,18 @@ export default Plugin.define({
       setPhase("transcribing")
     }
 
-    const cancel = () => {
+    const cancel = (why = "Dictado cancelado") => {
       if (phase() === "idle") return
       const id = current
       finish()
       if (id !== undefined) server.send({ type: "cancel", id })
-      toast("Dictado cancelado")
+      toast(why)
     }
 
-    const toggle = () => {
+    const toggle = (by: Trigger) => {
       switch (phase()) {
         case "idle":
-          void start()
+          void start(by)
           break
         case "recording":
           stop()
@@ -275,6 +280,99 @@ export default Plugin.define({
       }
     }
 
+    /** Space was released: the dictation it held ends. */
+    const release = () => {
+      stopReleaseCheck()
+      if (queued) queued = false
+      else if (phase() === "starting") cancel("Muy corto: mantén Espacio pulsado mientras hablas")
+      else stop()
+    }
+
+    const awaitRelease = () => {
+      stopReleaseCheck()
+      let released = 0
+      releaseCheck = setInterval(() => {
+        // Twice in a row: after OpenCode was busy, this runs before the
+        // repeats that arrived meanwhile are read.
+        released = space.released(performance.now()) ? released + 1 : 0
+        if (released === 2) release()
+      }, RELEASE_CHECK_MS)
+    }
+
+    const startHeld = () => {
+      awaitRelease()
+      void start("hold")
+    }
+
+    /** The first dictation with Space puts the hint in the footer away. */
+    const markUsed = () => {
+      if (!voice.used) setVoice((draft) => void (draft.used = true)).catch(() => {})
+    }
+
+    /** One Space, wherever it was pressed. Returns whether it was for the dictation. */
+    const onSpace = (): boolean => {
+      const press = space.press(performance.now())
+      // The key that dictates, or has just dictated, is still down. Whatever
+      // has the focus by now, a permission request included, must not get it.
+      if (press === "repeat") return true
+      const editor = promptEditor()
+      if (voice.mode === "off" || promptMode() === "shell" || !editor) return false
+      const tapped = voice.mode === "tap" && (editor.plainText === "" || (phase() === "recording" && trigger() === "tap"))
+      if (tapped) {
+        space.takeTap()
+        toggle("tap")
+      } else if (press === "hold" && phase() === "idle") {
+        space.takeHold()
+        eraseSpaces(editor, space.typed)
+        startHeld()
+      } else if (press === "hold" && phase() === "transcribing") {
+        space.takeHold()
+        eraseSpaces(editor, space.typed)
+        queued = true
+        awaitRelease()
+      } else {
+        return false
+      }
+      markUsed()
+      return true
+    }
+
+    /** {@link onSpace} as a command: `false` lets the key through, also when it fails. */
+    const spaceCommand = (): void | false => {
+      try {
+        if (!onSpace()) return false
+      } catch {
+        return false
+      }
+    }
+
+    const setVoiceMode = (mode: VoiceMode) => {
+      const chosen = VOICE_MODES.find((m) => m.value === mode)
+      setVoice((draft) => void (draft.mode = mode)).then(
+        () => toast(`Voz: ${chosen?.title.toLowerCase()} (${chosen?.description})`, "success"),
+        (error: unknown) => toast(`No se pudo guardar el modo de voz: ${String(error)}`, "error"),
+      )
+    }
+
+    /** `/voice hold`, `tap` or `off`; alone, or from the palette, it asks. */
+    const chooseVoiceMode = async (input = "") => {
+      const asked = input.trim().toLowerCase()
+      if (isVoiceMode(asked)) {
+        setVoiceMode(asked)
+        return
+      }
+      if (asked !== "") {
+        toast(`/voice ${asked} no existe: usa hold, tap u off`, "error")
+        return
+      }
+      const mode = await context.ui.dialog.select<VoiceMode>({
+        title: "Dictar con Espacio",
+        options: VOICE_MODES,
+        current: voice.mode,
+      })
+      if (mode) setVoiceMode(mode)
+    }
+
     context.keymap.layer(() => ({
       mode: "global",
       commands: [
@@ -285,10 +383,31 @@ export default Plugin.define({
           bind: options.bind,
           palette: true,
           slash: { name: "dictate" },
-          run: toggle,
+          run: () => toggle("shortcut"),
+        },
+        {
+          id: "media-dictate.voice",
+          title: "Modo de voz: dictar con Espacio",
+          group: "Dictado",
+          palette: true,
+          slash: { name: "voice", arguments: true },
+          run: chooseVoiceMode,
         },
       ],
     }))
+
+    // Ahead of any other layer and in every mode: while Space dictates, its
+    // repeats must not reach a dialog that opens meanwhile. All the rest of
+    // the time it lets them through.
+    context.keymap.layer(() => ({
+      mode: "global",
+      priority: 1_000,
+      commands: [{ bind: "space", run: spaceCommand }],
+    }))
+    const onOtherKey = (event: { readonly name: string }) => {
+      if (event.name !== "space") space.interrupt()
+    }
+    context.renderer.keyInput.on("keypress", onOtherKey)
 
     context.keymap.layer(() => ({
       mode: RECORDING_MODE,
@@ -296,20 +415,27 @@ export default Plugin.define({
         // Only stops a recording: while the microphone opens or the text is
         // on its way, Enter does nothing rather than send the draft.
         { id: "media-dictate.stop", title: "Parar el dictado", bind: "return", run: stop },
-        { id: "media-dictate.cancel", title: "Cancelar el dictado", bind: "escape", run: cancel },
+        { id: "media-dictate.cancel", title: "Cancelar el dictado", bind: "escape", run: () => cancel() },
       ],
     }))
 
+    const howToStop: Record<Trigger, string> = {
+      shortcut: "Intro para",
+      hold: "suelta Espacio para terminar",
+      tap: "Espacio termina",
+    }
     const label = () => {
       switch (phase()) {
         case "starting":
           return "◌ abriendo micrófono… · Esc cancela"
         case "recording":
-          return `● REC ${clock(now() - startedAt())} · Intro para · Esc cancela`
+          return `● REC ${clock(now() - startedAt())} · ${howToStop[trigger()]} · Esc cancela`
         case "transcribing":
           return "transcribiendo… · Esc cancela"
         default:
-          return ""
+          // Until it is used for the first time, or turned off.
+          if (voice.used || voice.mode === "off" || promptMode() === "shell") return ""
+          return voice.mode === "hold" ? "mantén Espacio para dictar" : "toca Espacio para dictar"
       }
     }
     const removeStatus = context.ui.slot({
@@ -326,6 +452,7 @@ export default Plugin.define({
 
     return () => {
       finish()
+      context.renderer.keyInput.off("keypress", onOtherKey)
       server.dispose()
       removeStatus()
     }
