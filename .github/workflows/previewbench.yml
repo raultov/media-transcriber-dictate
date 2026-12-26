@@ -15,7 +15,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, windows-latest, ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - { os: windows-latest, kind: optimised, threads: "1 2 3 4", cflags: "/MD /O2 /Ob2 /DNDEBUG", cxxflags: "/MD /O2 /Ob2 /DNDEBUG /EHsc /utf-8" }
+          - { os: windows-latest, kind: published, threads: "2" }
+          - { os: ubuntu-24.04-arm, kind: armv8.2, threads: "1 2 3 4", arch: "armv8.2-a+dotprod+fp16" }
+          - { os: macos-15, kind: metal, threads: "1 2", features: "--features metal" }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -24,7 +28,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Build
-        run: cargo build --release
+        env:
+          KIND_C: ${{ matrix.cflags }}
+          KIND_CXX: ${{ matrix.cxxflags }}
+          KIND_ARCH: ${{ matrix.arch }}
+          # Git's bash would turn /O2 into a path.
+          MSYS_NO_PATHCONV: "1"
+          MSYS2_ENV_CONV_EXCL: "*"
+        run: |
+          if [ -n "$KIND_C" ]; then export CMAKE_C_FLAGS_RELEASE="$KIND_C" CMAKE_CXX_FLAGS_RELEASE="$KIND_CXX"; fi
+          if [ -n "$KIND_ARCH" ]; then export GGML_CPU_ARM_ARCH="$KIND_ARCH"; fi
+          cargo build --release ${{ matrix.features }}
+          find target -name CMakeCache.txt | head -1 | xargs grep -E "FLAGS_RELEASE:|GGML_CPU_ARM_ARCH|GGML_METAL:|GGML_AVX2:" || true
       - name: Model and clip
         run: |
           curl -sSfL -o base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
@@ -36,7 +51,7 @@ jobs:
           python3 -c "import os,platform; print(platform.processor(), os.cpu_count())" || true
       - name: Cost
         run: |
-          for t in 1 2 3 4; do
+          for t in ${{ matrix.threads }}; do
             echo "== $t threads"
             T=$t AT="10" CONFIGS="8:0:1 8:512:1 6:384:1" ./target/release/previewbench base.bin list.tsv 2>/dev/null > t.tsv
             PYTHONUTF8=1 python3 tail.py t.tsv
