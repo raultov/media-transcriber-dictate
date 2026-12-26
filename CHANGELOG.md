@@ -4,6 +4,37 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-26
+
+### Added
+
+- `serve` sends the words while they are said, as `partial` events, to a
+  client that asks for them with `preview: true` in the `start`. They are only
+  to be shown: the recording is still transcribed as a whole when it ends. It
+  never uses more than four threads, rests twice as long as it works, is given
+  up when the recording ends, and turns itself off on a machine too slow for
+  it. `preview = false` in the settings turns it off for good.
+
+### Changed
+
+- **`base` and `small` transcribe recordings of under 25 s in about half the
+  time**, just as well: they hear as much as the recording lasts, plus 5 s,
+  and 14 s at least, instead of 30 s. Over 178 sentences of 10 s on average,
+  `base` gets 12.9 % of the words wrong either way, in 344 ms instead of 610.
+  If the text repeats itself, the recording is transcribed again as before.
+  The larger models do not change, because they would repeat themselves often.
+- **The Linux arm64 binary is almost four times faster, and needs ARMv8.2**
+  with `fp16` and `dotprod` (Raspberry Pi 5, AWS Graviton2 and later). On an
+  older CPU, such as a Raspberry Pi 4, install with Cargo.
+
+### Fixed
+
+- **The Windows binary was some 15 times slower than it should.** whisper.cpp
+  was built without optimizing, because the `cmake` crate drops `/O2` with the
+  Visual Studio generator. On a 4-core GitHub runner, 11 seconds of speech
+  took 49 s, and take 3.2 s now. The release now fails if any binary is built
+  without it.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added
