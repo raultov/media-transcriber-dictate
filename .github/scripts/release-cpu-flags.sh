@@ -36,8 +36,10 @@ if [ "$check" = no ]; then
       echo "GGML_CPU_ARM_ARCH=$arm_arch"
       ;;
     *-windows-msvc)
-      echo "CMAKE_C_FLAGS_RELEASE=/nologo /MD /O2 /Ob2 /DNDEBUG"
-      echo "CMAKE_CXX_FLAGS_RELEASE=/nologo /MD /O2 /Ob2 /DNDEBUG /EHsc /utf-8"
+      # /MT, because dist links the C runtime statically. A plain cargo build
+      # links it dynamically and needs /MD, as the README says.
+      echo "CMAKE_C_FLAGS_RELEASE=/nologo /MT /O2 /Ob2 /DNDEBUG"
+      echo "CMAKE_CXX_FLAGS_RELEASE=/nologo /MT /O2 /Ob2 /DNDEBUG /EHsc /utf-8"
       ;;
   esac | tee -a "${GITHUB_ENV:-/dev/null}"
   exit 0
