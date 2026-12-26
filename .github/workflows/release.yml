@@ -164,6 +164,11 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      # Hand-added (kept by allow-dirty = ["ci"]): the CPU whisper.cpp is
+      # built for, and its optimization. See the script header.
+      - name: Select CPU flags
+        shell: bash
+        run: .github/scripts/release-cpu-flags.sh "${{ join(matrix.targets, ' ') }}"
       - uses: swatinem/rust-cache@v2
         with:
           key: ${{ join(matrix.targets, '-') }}
@@ -185,6 +190,10 @@ jobs:
           # Actually do builds and make zips and whatnot
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
+      # Hand-added: an unoptimized build works, only many times slower.
+      - name: Check that whisper.cpp was optimized
+        shell: bash
+        run: .github/scripts/release-cpu-flags.sh --check "${{ join(matrix.targets, ' ') }}"
       - id: cargo-dist
         name: Post-build
         # We force bash here just because github makes it really hard to get values up
