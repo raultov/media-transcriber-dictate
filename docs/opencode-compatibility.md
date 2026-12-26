@@ -109,6 +109,10 @@ missing model, with the command that installs it; a microphone that is
 busy, denied or lost; a server that died, which the next dictation starts
 again.
 
+Once the server sends the first words, the plugin replaces the whole
+`prompt.footer` with them, in the same line, and gives it back when the
+dictation ends. Only what fits is shown, from the end.
+
 ## Checked behaviour
 
 `plugins/opencode/scripts/check_opencode.py` drives an isolated OpenCode TUI
@@ -122,8 +126,9 @@ process is left once the TUI is gone.
 Most checks give the plugin `scripts/fake_dictate.py` as its binary. It
 speaks the protocol with canned answers, «Prueba de dictado» by default, so
 delays, errors and crashes can be staged. The `real-*` checks run the real
-binary with the real models; `real-clip` and `real-hold-clip` play a clip
-into a temporary PipeWire sink that the dictation records from. A held Space
+binary with the real models; `real-clip`, `real-hold-clip` and
+`real-live-words` play a clip into a temporary PipeWire sink that the
+dictation records from. A held Space
 is sent as a terminal does: once, and after 500 ms every 30 ms.
 
 | Check | Expected and observed |
@@ -161,6 +166,8 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `in-a-session` | The same in a session's prompt, which is not the start screen's |
 | `unfocused-terminal` | The terminal loses the focus while transcribing: inserted |
 | `language-shown` | The toast says «Texto insertado · ruso» |
+| `live-words` | The words sent while recording take the footer, in one line that does not move the screen; of a long text, the last ones. They are never in the draft, and are gone once the text is |
+| `live-words-cancelled` | Esc takes them away, and the next dictation starts without them |
 | `missing-binary` | Wrong `binary` option: error toast, draft unchanged |
 | `under-dialog` | A dialog opens while recording: the text goes into the prompt, not into the dialog |
 | `remote-server` | TUI connected with `--server` to `opencode serve` in another process: inserted; the plugin and the binary run on the client |
@@ -177,6 +184,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `real-silence` | Real binary, 2 s of silence: «No se detectó voz», draft unchanged |
 | `real-clip` | Real binary, `jfk.wav` played into a PipeWire sink: `Revisa And so, my fellow Americans, ask not…` |
 | `real-hold-clip` | The same, holding Space while it plays |
+| `real-live-words` | The words of `jfk.wav` show while it plays |
 
 ### Results
 
@@ -187,6 +195,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | 2026-12-20 | 2.6.6 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Packed npm tarball (`--package`): 28 of 28 checks pass, 0 messages sent, 0 servers left |
 | 2026-12-25 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.2.0, packed npm tarball: 43 of 43 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 | 2026-12-26 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.3.0, packed npm tarball, with the published binary 0.2.0: 49 of 49 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
+| 2026-12-26 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.4.0, packed npm tarball, with `media-dictate` 0.3.0: 52 of 52 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 
 Holding and tapping Space was also checked in two real terminals on a
 virtual X screen, with the X server's own key repeat (500 ms, then every

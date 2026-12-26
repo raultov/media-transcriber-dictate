@@ -5,8 +5,8 @@ Each check starts its own OpenCode TUI in a tmux session and types into it.
 Most checks give the plugin `fake_dictate.py` as its binary: it speaks the
 `serve` protocol with canned answers, so errors, delays and crashes can be
 staged. The `real-*` checks use the real binary, which records from a
-temporary PipeWire sink and never from the microphone; `real-clip` and
-`real-hold-clip` play a clip into it, and run only with `--clip`.
+temporary PipeWire sink and never from the microphone; those that play a clip
+into it run only with `--clip`.
 
 The TUI is isolated:
 
@@ -54,6 +54,7 @@ UTF8 = "ñandú — «código» über ✓"
 BLACKHOLE = "http://127.0.0.1:9"
 LOOP_SINK, LOOP_SOURCE = "oc_dictate_check_sink", "oc_dictate_check_src"
 HINT = "mantén Espacio para dictar"
+LONG_WORDS = " ".join(["Revisa el componente de React y dime por qué se vuelve a pintar"] * 4) + " ahora mismo"
 # A plugin that opens a dialog with an input on F9, in any mode: OpenCode's own
 # dialogs open by themselves too, as when a tool asks for permission.
 DIALOG_PLUGIN = """
@@ -871,6 +872,77 @@ def check_unfocused_terminal(t: Tui):
     return t.draft() == [f"Revisa {TEXT}"], t.draft()
 
 
+def footer(t: Tui) -> tuple[int, str]:
+    """The line under the prompt box, and where it is."""
+    lines = t.screen().splitlines()
+    model = max(i for i, line in enumerate(lines) if "┃" in line and " · " in line)
+    row = next(i for i in range(model + 1, len(lines)) if lines[i].strip(" ▀╹"))
+    return row, lines[row].strip()
+
+
+def check_live_words(t: Tui):
+    """What is said shows under the prompt, in one line, and is never typed:
+    only the final text is. When it does not fit, the last words stay."""
+    t.type("Revisa")
+    row, before = footer(t)
+    t.dictate_start()
+    t.wait_for(lambda s: "tiene intención" in s, 5, "the first words")
+    first = footer(t)
+    t.wait_for(lambda s: "ahora mismo" in s, 5, "the last words")
+    long, draft = footer(t), t.draft()
+    t.keys("Enter")
+    waiting = footer(t)
+    t.inserted()
+    time.sleep(0.5)
+    after = footer(t)
+    ok = (
+        first[1].startswith("● 0:0")
+        and first[1].endswith("La ONU tiene intención")
+        and long[1].endswith("ahora mismo")
+        and " …" in long[1]
+        and draft == ["Revisa"]
+        and waiting[1].startswith("transcribiendo…")
+        and {row, first[0], long[0], waiting[0], after[0]} == {row}
+        and "ahora mismo" not in t.screen()
+        and "ctrl+p" in before
+        and "ctrl+p" in after[1]
+        and t.draft() == [f"Revisa {TEXT}"]
+    )
+    return ok, {"first": first[1], "long": long[1][-60:], "waiting": waiting[1][:40], "after": after[1][-40:]}
+
+
+def check_live_words_cancelled(t: Tui):
+    """They go with the dictation, and the next one starts without them."""
+    t.type("Revisa")
+    t.dictate_start()
+    t.wait_for(lambda s: "tiene intención" in s, 5, "the first words")
+    t.keys("Escape")
+    t.wait_for(lambda s: "cancelado" in s, 5, "the cancellation")
+    gone = "tiene intención" not in t.screen()
+    t.dictate_start()
+    again = "tiene intención" not in footer(t)[1]
+    t.keys("Enter")
+    t.inserted()
+    return gone and again and t.draft() == [f"Revisa {TEXT}"], {"gone": gone, "again": again, "draft": t.draft()}
+
+
+def check_live_words_real(t: Tui):
+    """The words of the clip show while it plays, with the real binary."""
+    t.dictate_start(timeout=15)
+    playing = threading.Thread(target=play_clip, args=(t,))
+    playing.start()
+    seen = []
+    while playing.is_alive():
+        line = footer(t)[1]
+        if line.startswith("● 0:") and (not seen or seen[-1] != line):
+            seen.append(line)
+        time.sleep(0.2)
+    t.keys("Enter")
+    t.inserted(timeout=60)
+    text = " ".join(t.draft())
+    return len(seen) > 2 and t.clip_text in text, {"seen": len(seen), "last": seen[-1:], "draft": text[:80]}
+
+
 def check_language_shown(t: Tui):
     t.hold_and_say()
     screen = t.inserted()
@@ -911,6 +983,8 @@ CHECKS = {
     "in-a-session": (check_in_a_session, {"sends": 1}),
     "unfocused-terminal": (check_unfocused_terminal, {"fake": {"delay": 1}}),
     "language-shown": (check_language_shown, {"fake": {"language": "ru"}}),
+    "live-words": (check_live_words, {"fake": {"partials": ["La ONU tiene intención", LONG_WORDS], "delay": 1.5}}),
+    "live-words-cancelled": (check_live_words_cancelled, {"fake": {"partials": ["La ONU tiene intención"]}}),
     "missing-binary": (check_missing_binary, {"binary": "/nonexistent/media-dictate"}),
     "under-dialog": (check_under_dialog, {}),
     "remote-server": (check_toggle_appends_after_text, {"remote": True}),
@@ -939,6 +1013,7 @@ CHECKS = {
     "real-silence": (check_real_silence, {"real": True}),
     "real-clip": (check_real_clip, {"real": True, "clip": True}),
     "real-hold-clip": (check_real_hold_clip, {"real": True, "clip": True}),
+    "real-live-words": (check_live_words_real, {"real": True, "clip": True}),
 }
 
 

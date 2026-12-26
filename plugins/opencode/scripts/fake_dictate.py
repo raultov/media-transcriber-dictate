@@ -8,6 +8,8 @@ FAKE_DICTATE holds a JSON object with the behaviour, all keys optional:
 
     text         the final text (default "Prueba de dictado")
     language     the final's language (default none)
+    partials     the words sent while recording, one every 0.6 s, to a client
+                 that asks for them
     warnings     the final's warnings
     open_delay   seconds the microphone takes to open
     delay        seconds between `processing` and `final`
@@ -35,6 +37,7 @@ class Fake:
         self.config = config
         self.lock = threading.Lock()
         self.recording: str | None = None
+        self.preview = False
         self.pending: set[str] = set()
 
     def log(self, line: str) -> None:
@@ -89,8 +92,14 @@ class Fake:
         self.emit(type="recording", id=id, device="Fake microphone", sample_rate=48000, channels=1)
         if (seconds := self.config.get("die_after")) and self.first_server():
             self.later(seconds, os._exit, 3)
+        for i, text in enumerate(self.config.get("partials", []) if self.preview else []):
+            self.later(0.6 * (i + 1), self.partial, id, text)
         if seconds := self.config.get("limit_after"):
             self.later(seconds, self.finish, id, True)
+
+    def partial(self, id: str, text: str) -> None:
+        if self.recording == id:
+            self.emit(type="partial", id=id, text=text, language="es")
 
     def finish(self, id: str, limit: bool = False) -> None:
         if self.recording != id:
@@ -128,12 +137,13 @@ class Fake:
 
     def serve(self) -> None:
         self.log(f"serve {os.getpid()}")
-        self.emit(type="ready", version="fake", capabilities=["batch", "cancel"])
+        self.emit(type="ready", version="fake", capabilities=["batch", "cancel", "preview"])
         for line in sys.stdin:
             request = json.loads(line)
             kind, id = request.get("type"), request.get("id")
             self.log(f"{kind} {id}")
             if kind == "start":
+                self.preview = request.get("preview") is True
                 self.start(id)
             elif kind == "stop":
                 self.finish(id)

@@ -43,6 +43,11 @@ describe("parseEvent", () => {
       id: "d1",
       device: "Mic",
     })
+    assert.deepEqual(parseEvent('{"v":1,"type":"partial","id":"d1","text":"Revisa el","language":"es"}'), {
+      type: "partial",
+      id: "d1",
+      text: "Revisa el",
+    })
     assert.deepEqual(parseEvent('{"v":1,"type":"processing","id":"d1","audio_secs":2,"limit_reached":true}'), {
       type: "processing",
       id: "d1",

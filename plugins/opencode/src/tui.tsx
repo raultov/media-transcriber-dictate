@@ -7,13 +7,14 @@
  * Holding Space records, or tapping it, as `/voice` says, or another key the
  * user chose; a shortcut starts and stops too. The plugin talks to `media-dictate serve`, started the first
  * time the user dictates. The microphone only opens on `start`, and the
- * footer shows «● REC» once it really is open.
+ * footer shows «● REC» once it really is open, and then the last words heard.
  */
 import { Plugin } from "@opencode/plugin/tui"
 import { Show, createEffect, createSignal } from "solid-js"
 import { findBinary } from "./binary.js"
 import { type Editor, eraseSpaces, insertDictation } from "./draft"
 import { PLUGIN_ID } from "./id"
+import { lastWords } from "./live"
 import { type DictationEvent, DictationServer } from "./server"
 import { DictationKey, type VoiceMode, dictationKey, isVoiceMode, keyName } from "./voice"
 
@@ -126,6 +127,8 @@ export default Plugin.define({
     const [phase, setPhase] = createSignal<Phase>("idle")
     const [startedAt, setStartedAt] = createSignal(0)
     const [now, setNow] = createSignal(0)
+    /** The last words heard, while they are said. Only to be seen. */
+    const [heard, setHeard] = createSignal("")
     // Which mode the visible prompt is in, as its footer slot reports it. In
     // shell mode the draft is a command, and Enter would run the dictation.
     const [promptMode, setPromptMode] = createSignal<PromptMode>("normal")
@@ -175,6 +178,7 @@ export default Plugin.define({
     const finish = () => {
       current = undefined
       queued = false
+      setHeard("")
       popMode?.()
       popMode = undefined
       stopTicker()
@@ -211,6 +215,9 @@ export default Plugin.define({
           setNow(Date.now())
           ticker = setInterval(() => setNow(Date.now()), 250)
           setPhase("recording")
+          break
+        case "partial":
+          setHeard(event.text)
           break
         case "processing":
           stopTicker()
@@ -262,7 +269,8 @@ export default Plugin.define({
       }
       // Cancelled while the server started.
       if (current !== id) return
-      server.send({ type: "start", id, language: options.language, model: options.model, device: options.device })
+      const { language, model, device } = options
+      server.send({ type: "start", id, language, model, device, preview: true })
     }
 
     const stop = () => {
@@ -483,6 +491,47 @@ export default Plugin.define({
       },
     })
 
+    // The words take the whole footer: by then its hints have been read, and
+    // there is no room for both.
+    const footerWithWords = () => {
+      const [room, setRoom] = createSignal(0)
+      return context.ui.slot({
+        replace: "prompt.footer",
+        render: (props) => {
+          createEffect(() => setPromptMode(props.mode))
+          return (
+            <box flexDirection="row" height={1} width="100%" overflow="hidden" paddingLeft={2} paddingRight={1}>
+              <text wrapMode="none" flexShrink={0} fg={context.theme.text.base}>
+                {phase() === "recording" ? `● ${clock(now() - startedAt())}  ` : "transcribiendo…  "}
+              </text>
+              <box
+                flexGrow={1}
+                flexShrink={1}
+                height={1}
+                overflow="hidden"
+                onSizeChange={function (this: { readonly width: number }) {
+                  setRoom(this.width)
+                }}
+              >
+                <text wrapMode="none" fg={context.theme.text.muted}>
+                  {lastWords(heard(), room())}
+                </text>
+              </box>
+            </box>
+          )
+        },
+      })
+    }
+    let removeWords: (() => void) | undefined
+    createEffect(() => {
+      if (heard() !== "") {
+        removeWords ??= footerWithWords()
+      } else {
+        removeWords?.()
+        removeWords = undefined
+      }
+    })
+
     if (dictationKey(options.key) === undefined) {
       toast(`La opción "key" no admite «${options.key}»: usa space o una tecla de función, como f8`, "error")
     }
@@ -492,6 +541,7 @@ export default Plugin.define({
       context.renderer.keyInput.off("keypress", onOtherKey)
       server.dispose()
       removeStatus()
+      removeWords?.()
     }
   },
 })

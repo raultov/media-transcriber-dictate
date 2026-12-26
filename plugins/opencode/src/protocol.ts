@@ -14,6 +14,8 @@ export type Request =
       readonly language?: string
       readonly model?: string
       readonly device?: string
+      /** Send the words while they are said. Servers before 0.3.0 ignore it. */
+      readonly preview?: boolean
     }
   | { readonly type: "stop"; readonly id: string }
   | { readonly type: "cancel"; readonly id: string }
@@ -23,6 +25,8 @@ export type ServerEvent =
   | { readonly type: "ready"; readonly version: string }
   | { readonly type: "incompatible"; readonly version: unknown }
   | { readonly type: "recording"; readonly id: string; readonly device: string }
+  /** The last words so far. The next one replaces it, and only the `final` counts. */
+  | { readonly type: "partial"; readonly id: string; readonly text: string }
   | { readonly type: "processing"; readonly id: string; readonly limitReached: boolean }
   | {
       readonly type: "final"
@@ -89,6 +93,10 @@ export function parseEvent(line: string): ServerEvent | null {
       return { type, version: text(fields, "version") ?? "?" }
     case "recording":
       return id === undefined ? null : { type, id, device: text(fields, "device") ?? "" }
+    case "partial": {
+      const said = text(fields, "text")
+      return id === undefined || said === undefined ? null : { type, id, text: said }
+    }
     case "processing":
       return id === undefined ? null : { type, id, limitReached: fields.limit_reached === true }
     case "final": {
