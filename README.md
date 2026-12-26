@@ -125,7 +125,10 @@ Fedora): `cargo install media-transcriber-dictate --locked`.
 [Releases](https://github.com/raultov/media-transcriber-dictate/releases)
 page.
 
-The binaries need glibc >= 2.35 (Ubuntu 22.04+, Debian 12+, Fedora 36+) and
+The binaries need a CPU with AVX2 on x86_64 (Intel Haswell, AMD Excavator,
+and later), or ARMv8.2 with `fp16` and `dotprod` on arm64 (Raspberry Pi 5,
+AWS Graviton2, and later); on an older one, install with Cargo. They also need
+glibc >= 2.35 (Ubuntu 22.04+, Debian 12+, Fedora 36+) and
 the ALSA library, which every desktop distribution ships; PipeWire and
 PulseAudio work through it.
 
@@ -139,7 +142,14 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/raultov/media-tran
 
 **2. npm / npx** (Node.js >= 14): `npm install -g @raultov/media-transcriber-dictate`.
 
-**3. Cargo**: `cargo install media-transcriber-dictate --locked`.
+**3. Cargo**, with two variables without which whisper.cpp is built without
+optimizing, and is some 15 times slower:
+
+```powershell
+$env:CMAKE_C_FLAGS_RELEASE = "/MD /O2 /Ob2 /DNDEBUG"
+$env:CMAKE_CXX_FLAGS_RELEASE = "/MD /O2 /Ob2 /DNDEBUG /EHsc /utf-8"
+cargo install media-transcriber-dictate --locked
+```
 
 **4. Manual download**: the `x86_64-pc-windows-msvc` `.zip` archive from the
 [Releases](https://github.com/raultov/media-transcriber-dictate/releases)
@@ -273,6 +283,7 @@ max_seconds = 120
 prompt = "Kafka, PostgreSQL, Kubernetes"   # vocabulary hint
 vad = true
 gpu = true
+preview = true                 # the words while you speak, in OpenCode
 ```
 
 An unknown setting or a bad value is an error that names the file.
@@ -313,7 +324,9 @@ media-dictate transcribe clip.wav --language en --output json
 ```
 
 The file must be 16 kHz mono 16-bit PCM; anything else is refused with the
-ffmpeg command that converts it. `transcribe` ignores the settings file, so
+ffmpeg command that converts it. The text is the one media-transcriber-mcp
+returns for the same audio; a dictation's may differ in a word, because `base`
+and `small` take a shortcut when it lasts under 25 s. `transcribe` ignores the settings file, so
 its result only depends on its arguments; it is hidden from `--help` and is
 not a stable interface.
 

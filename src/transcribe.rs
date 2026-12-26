@@ -5,14 +5,18 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use media_transcriber_core::{
-    DecodeOptions, Engine, EngineConfig, Language, ModelLoad, ModelSpec, Pcm16kMono, SAMPLE_RATE,
-    sanitize_prompt,
+    DecodeOptions, Engine, EngineConfig, Language, ModelLoad, ModelSpec, Pcm16kMono,
+    PreviewOptions, SAMPLE_RATE, sanitize_prompt,
 };
 use serde::Serialize;
 
 use crate::audio::wav;
 use crate::error::DictateError;
 use crate::models;
+
+/// Threads for a preview, at most. A few seconds of audio gain little from
+/// more, and the rest of the machine is left to the user.
+const PREVIEW_THREADS: u16 = 4;
 
 /// What a transcription asks for, wherever the audio comes from.
 #[derive(Debug, Clone, Copy)]
@@ -64,6 +68,15 @@ pub fn decode_options(request: &Request<'_>) -> Result<DecodeOptions, DictateErr
     })
 }
 
+/// [`decode_options`] for a recording. It is short, so Whisper need not hear
+/// 30 s, and the text is there sooner.
+fn recording_options(request: &Request<'_>) -> Result<DecodeOptions, DictateError> {
+    Ok(DecodeOptions {
+        fit_window: true,
+        ..decode_options(request)?
+    })
+}
+
 /// The language setting: one code, `auto`, or the codes of the languages the
 /// user switches between, separated by commas, to detect it among them.
 fn spoken_language(tag: &str) -> Result<Language, DictateError> {
@@ -86,7 +99,7 @@ fn spoken_language(tag: &str) -> Result<Language, DictateError> {
 /// Transcribes a 16 kHz mono 16-bit WAV file.
 ///
 /// The cheap checks run first, so a bad option or file fails before the
-/// model is loaded.
+/// model is loaded. The text is the one `media-transcriber-mcp` returns.
 pub fn transcribe_file(wav_path: &Path, request: &Request<'_>) -> Result<Outcome, DictateError> {
     let options = decode_options(request)?;
     let samples = wav::read_pcm16k_mono(wav_path)?;
@@ -104,10 +117,10 @@ pub struct Prepared {
 }
 
 impl Prepared {
-    /// Checks the options and finds the models, so the request fails before
-    /// any audio is recorded.
+    /// For a recording: checks the options and finds the models, so the
+    /// request fails before any audio is recorded.
     pub fn new(request: &Request<'_>) -> Result<Self, DictateError> {
-        Self::with_options(decode_options(request)?, request)
+        Self::with_options(recording_options(request)?, request)
     }
 
     fn with_options(options: DecodeOptions, request: &Request<'_>) -> Result<Self, DictateError> {
@@ -156,6 +169,24 @@ impl Prepared {
         }
         self.warnings.extend(warnings);
         transcribe_with(self, engine, samples, heard)
+    }
+
+    /// How to listen to a recording that goes on.
+    ///
+    /// `language` is the one a previous preview was certain of, and `heard`
+    /// is that of [`Prepared::run_on`].
+    pub fn preview_options(
+        &self,
+        language: Option<&str>,
+        heard: Option<&str>,
+    ) -> Result<PreviewOptions, DictateError> {
+        let language = match (language, heard) {
+            (Some(code), _) => Language::parse(Some(code))?,
+            (None, Some(previous)) => self.options.language.clone().with_previous(previous)?,
+            (None, None) => self.options.language.clone(),
+        };
+        let threads = self.options.threads.min(PREVIEW_THREADS);
+        Ok(PreviewOptions::new(language, threads))
     }
 
     /// The engine this transcription needs, keeping its model for
@@ -260,6 +291,15 @@ mod tests {
         assert_eq!(options.task, mcp.task);
         assert!(!options.speaker_turns);
         assert_eq!(options.start_offset_secs, 0);
+        assert_eq!(options.fit_window, mcp.fit_window);
+        // A dictation, which is short, only differs in this.
+        let dictation = recording_options(&request("ES")).unwrap();
+        assert!(dictation.fit_window);
+        let whole = DecodeOptions {
+            fit_window: false,
+            ..dictation
+        };
+        assert_eq!(whole, options);
     }
 
     #[test]
@@ -302,6 +342,34 @@ mod tests {
         // Repeating one code asks for that language.
         let options = decode_options(&request("es,es")).unwrap();
         assert_eq!(options.language, Language::parse(Some("es")).unwrap());
+    }
+
+    #[test]
+    fn test_a_preview_detects_the_language_until_it_is_settled() {
+        let prepared = Prepared {
+            options: DecodeOptions {
+                threads: 16,
+                ..decode_options(&request("es,en")).unwrap()
+            },
+            model: ModelSpec {
+                whisper: "ggml-base.bin".into(),
+                vad: None,
+            },
+            no_gpu: true,
+            warnings: Vec::new(),
+        };
+        let detect = Language::detect(&["es", "en"]).unwrap();
+        let options = |language, heard| prepared.preview_options(language, heard).unwrap();
+        assert_eq!(options(None, None).language, detect);
+        assert_eq!(options(None, None).threads, PREVIEW_THREADS);
+        assert_eq!(
+            options(None, Some("en")).language,
+            detect.with_previous("en").unwrap()
+        );
+        assert_eq!(
+            options(Some("es"), Some("en")).language,
+            Language::parse(Some("es")).unwrap()
+        );
     }
 
     #[test]

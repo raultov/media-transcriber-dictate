@@ -167,6 +167,40 @@ pub trait Source {
 enum Control {
     Stop,
     Cancel,
+    /// Hand over a copy of the last samples, this many at most.
+    Tail(usize, SyncSender<Tail>),
+}
+
+/// The end of a recording that goes on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tail {
+    /// 16 kHz mono, in `-1.0..=1.0`.
+    pub samples: Vec<f32>,
+    /// Samples recorded so far.
+    pub recorded: usize,
+}
+
+impl Tail {
+    /// Whether there is more recording before it.
+    pub fn starts_midway(&self) -> bool {
+        self.samples.len() < self.recorded
+    }
+}
+
+/// Hears a recording while it goes on, from any thread. Unlike the
+/// [`Recorder`], it does not keep it going.
+#[derive(Clone)]
+pub struct Listener(Sender<Control>);
+
+impl Listener {
+    /// The last `duration` recorded; `None` once the recording ended.
+    pub fn tail(&self, duration: Duration) -> Option<Tail> {
+        let (reply, tail) = mpsc::sync_channel(1);
+        self.0
+            .send(Control::Tail(max_samples(duration), reply))
+            .ok()?;
+        tail.recv().ok()
+    }
 }
 
 /// `None` when the recording was cancelled.
@@ -225,6 +259,11 @@ impl Recorder {
     /// The source's name.
     pub fn name(&self) -> &str {
         &self.started.name
+    }
+
+    /// Hears the recording while it goes on.
+    pub fn listener(&self) -> Listener {
+        Listener(self.control.clone())
     }
 
     /// Whether the recording ended on its own: the limit was reached or the
@@ -306,6 +345,12 @@ where
                 pipeline.drain(&mut drain, &mut block)?;
                 return pipeline.finish().map(Some);
             }
+            Some(Control::Tail(samples, reply)) => {
+                shared.check()?;
+                pipeline.drain(&mut drain, &mut block)?;
+                // Whoever asked may have gone.
+                let _ = reply.send(pipeline.tail(samples));
+            }
             None => {
                 shared.check()?;
                 pipeline.drain(&mut drain, &mut block)?;
@@ -384,6 +429,15 @@ impl Pipeline {
 
     fn reached_limit(&self) -> bool {
         self.out.len() >= self.max_samples
+    }
+
+    /// A copy of the last `samples` recorded.
+    fn tail(&self, samples: usize) -> Tail {
+        let end = &self.out[self.out.len().saturating_sub(samples)..];
+        Tail {
+            samples: end.iter().map(|sample| sample.clamp(-1.0, 1.0)).collect(),
+            recorded: self.out.len(),
+        }
     }
 
     fn finish(self) -> Result<Captured, CaptureError> {
@@ -598,6 +652,26 @@ mod tests {
             record_all(again, Limits::default()).unwrap().samples.len(),
             8_000
         );
+    }
+
+    #[test]
+    fn test_the_tail_is_heard_while_the_recording_goes_on() {
+        let mono = sine(16_000, 440.0, 0.5, 2.0);
+        let source = Synthetic::new(format(16_000, 1), mono.clone());
+        let done = source.done();
+        let recorder = Recorder::start(move || Ok(source), Limits::default()).unwrap();
+        wait_for(|| done.is_set());
+        let listener = recorder.listener();
+        let tail = listener.tail(Duration::from_millis(500)).unwrap();
+        assert_eq!(tail.samples, mono[mono.len() - 8_000..]);
+        assert_eq!(tail.recorded, mono.len());
+        assert!(tail.starts_midway());
+        let whole = listener.tail(Duration::from_secs(8)).unwrap();
+        assert_eq!(whole.samples, mono);
+        assert!(!whole.starts_midway());
+        // Nothing was taken from the recording, and it does not outlive it.
+        assert_eq!(recorder.stop().unwrap().samples, mono);
+        assert_eq!(listener.tail(Duration::from_secs(8)), None);
     }
 
     #[test]

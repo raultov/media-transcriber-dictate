@@ -35,6 +35,8 @@ pub struct Config {
     pub vad: Option<bool>,
     /// Decode on the GPU when the binary has a GPU backend.
     pub gpu: Option<bool>,
+    /// Show the words while they are said, where the client can.
+    pub preview: Option<bool>,
 }
 
 /// What the command line sets. `None` and `false` leave the setting to the
@@ -64,6 +66,7 @@ pub struct Settings {
     pub max_seconds: u64,
     pub vad: bool,
     pub gpu: bool,
+    pub preview: bool,
 }
 
 impl Config {
@@ -83,6 +86,7 @@ impl Config {
                 .unwrap_or(DEFAULT_MAX_SECONDS),
             vad: !overrides.no_vad && self.vad.unwrap_or(true),
             gpu: !overrides.no_gpu && self.gpu.unwrap_or(true),
+            preview: self.preview.unwrap_or(true),
         }
     }
 }
@@ -183,6 +187,7 @@ mod tests {
             prompt = "Kafka, PostgreSQL"
             vad = false
             gpu = false
+            preview = false
             "#,
         )
         .unwrap();
@@ -196,6 +201,7 @@ mod tests {
                 prompt: Some("Kafka, PostgreSQL".into()),
                 vad: Some(false),
                 gpu: Some(false),
+                preview: Some(false),
             }
         );
         assert_eq!(parse("").unwrap(), Config::default());
@@ -211,6 +217,7 @@ mod tests {
             prompt: Some("Kafka".into()),
             vad: Some(true),
             gpu: Some(true),
+            preview: Some(false),
         };
         let cli = Overrides {
             language: Some("en"),
@@ -232,6 +239,7 @@ mod tests {
                 max_seconds: 30,
                 vad: false,
                 gpu: false,
+                preview: false,
             }
         );
         let settings = file.resolve(&Overrides::default());
@@ -260,6 +268,7 @@ mod tests {
                 max_seconds: 120,
                 vad: true,
                 gpu: true,
+                preview: true,
             }
         );
         let request = settings.request();

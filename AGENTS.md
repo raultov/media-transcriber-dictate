@@ -25,7 +25,7 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
   directory or a project.
 - Decoding settings must stay those of media-transcriber-mcp unless a
   change is meant: `tests/equivalence.rs` compares with its reference
-  transcripts.
+  transcripts. Recordings only differ in `fit_window`.
 
 ## Code & language standards
 

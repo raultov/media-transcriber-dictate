@@ -19,6 +19,7 @@ const FORMAT: Format = Format {
 #[derive(Default)]
 struct Fake {
     max_seconds: Option<u64>,
+    preview: Option<bool>,
     prepare_error: Option<fn() -> DictateError>,
     open_error: Option<fn() -> CaptureError>,
     /// Whether the last source opened is still open.
@@ -42,6 +43,7 @@ impl Platform for Fake {
     fn settings(&self, overrides: &Overrides<'_>) -> Result<Settings, DictateError> {
         let file = Config {
             max_seconds: self.max_seconds,
+            preview: self.preview,
             ..Config::default()
         };
         Ok(file.resolve(overrides))
@@ -68,12 +70,35 @@ impl Platform for Fake {
 /// for a message on it.
 struct Canned {
     gate: Option<Receiver<()>>,
+    /// What each preview hears, in order. After the last one, a preview takes
+    /// until it is given up.
+    previews: std::slice::Iter<'static, &'static str>,
 }
 
 impl Decoder for Canned {
     type Job = String;
 
     fn preload(&mut self, _job: &String) {}
+
+    fn preview(
+        &mut self,
+        _job: &String,
+        audio: Vec<f32>,
+        look: &Look,
+    ) -> Result<Option<Heard>, DictateError> {
+        let Some(text) = self.previews.next() else {
+            while !look.cancel.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            return Ok(None);
+        };
+        Ok(Some(Heard {
+            text: text.to_string(),
+            language: Some("es".to_string()),
+            certain: true,
+            speech_secs: audio.len() as f64 / 16_000.0,
+        }))
+    }
 
     fn transcribe(
         &mut self,
@@ -195,7 +220,14 @@ impl Session {
 }
 
 fn plain() -> Canned {
-    Canned { gate: None }
+    previewing(&[])
+}
+
+fn previewing(previews: &'static [&'static str]) -> Canned {
+    Canned {
+        gate: None,
+        previews: previews.iter(),
+    }
 }
 
 #[test]
@@ -218,7 +250,7 @@ fn test_ready_comes_first_with_the_version() {
             "v": 1,
             "type": "ready",
             "version": env!("CARGO_PKG_VERSION"),
-            "capabilities": ["batch", "cancel"]
+            "capabilities": ["batch", "cancel", "preview"]
         })
     );
 }
@@ -282,6 +314,7 @@ fn test_cancel_while_transcribing_drops_the_late_result() {
         &platform,
         Canned {
             gate: Some(waiting),
+            ..plain()
         },
     );
     session.request("start", "d1");
@@ -300,6 +333,64 @@ fn test_cancel_while_transcribing_drops_the_late_result() {
     gate.send(()).unwrap();
     session.expect("final", "d2");
     session.close();
+}
+
+const START_WITH_PREVIEW: &str = r#"{"v":1,"type":"start","id":"d1","preview":true}"#;
+
+#[test]
+fn test_the_words_are_sent_while_recording() {
+    let platform = Arc::new(Fake::default());
+    // The repeated one is not news.
+    let session = Session::start(&platform, previewing(&["Revisa", "Revisa", "Revisa el"]));
+    session.send(START_WITH_PREVIEW);
+    session.expect("recording", "d1");
+    let partial = session.expect("partial", "d1");
+    assert_eq!(
+        (&partial["text"], &partial["language"]),
+        (&"Revisa".into(), &"es".into())
+    );
+    assert_eq!(session.expect("partial", "d1")["text"], "Revisa el");
+    // The fourth preview is being made: the end of the recording gives it up.
+    std::thread::sleep(Duration::from_millis(700));
+    session.request("stop", "d1");
+    session.expect("processing", "d1");
+    assert_eq!(session.expect("final", "d1")["text"], "dictado en auto");
+    session.quiet_for(300);
+    session.close();
+}
+
+#[test]
+fn test_a_cancel_gives_the_preview_up() {
+    let platform = Arc::new(Fake::default());
+    let session = Session::start(&platform, plain());
+    session.send(START_WITH_PREVIEW);
+    session.expect("recording", "d1");
+    std::thread::sleep(Duration::from_millis(1_700));
+    session.request("cancel", "d1");
+    session.expect("cancelled", "d1");
+    // The worker is free for the next one.
+    session.request("start", "d2");
+    session.expect("recording", "d2");
+    session.request("stop", "d2");
+    session.expect("processing", "d2");
+    session.expect("final", "d2");
+    session.close();
+}
+
+#[test]
+fn test_no_words_are_sent_unless_the_client_and_the_settings_want_them() {
+    let off = Fake {
+        preview: Some(false),
+        ..Fake::default()
+    };
+    let without = r#"{"v":1,"type":"start","id":"d1"}"#;
+    for (platform, start) in [(Fake::default(), without), (off, START_WITH_PREVIEW)] {
+        let session = Session::start(&Arc::new(platform), previewing(&["Revisa"]));
+        session.send(start);
+        session.expect("recording", "d1");
+        session.quiet_for(2_000);
+        session.close();
+    }
 }
 
 #[test]
@@ -427,6 +518,7 @@ fn test_parse() {
             model: Some("small".into()),
             device: None,
             prompt: None,
+            preview: false,
         })
     );
     assert_eq!(
@@ -493,7 +585,7 @@ fn test_lines_are_read_whatever_their_ending_and_encoding() {
         .map(|input| match input {
             Input::Line(line) => line,
             Input::Eof => "EOF".to_string(),
-            Input::Done { .. } => panic!("no transcription here"),
+            Input::Heard { .. } | Input::Done { .. } => panic!("no transcription here"),
         })
         .collect();
     assert_eq!(

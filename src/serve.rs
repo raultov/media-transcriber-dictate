@@ -5,29 +5,36 @@
 //! it records, a worker thread that owns the Whisper engine loads the model,
 //! so the transcription starts as soon as the recording stops; the model
 //! stays loaded between dictations until it has been idle for 10 minutes.
+//! If the client asks for it, the last words are transcribed over and over
+//! while the user speaks, only to show them.
 //! Every accepted `start` ends in exactly one `final`, `cancelled` or
 //! `error`. A `cancel` during the transcription discards its result. The end
 //! of stdin closes the microphone and ends the process.
 //!
 //! stdout carries only protocol lines, and stderr nothing: no audio and no
-//! text ever leave the process except as the `final` the plugin asked for.
+//! text ever leave the process except as the `partial` and `final` the plugin
+//! asked for.
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use media_transcriber_core::{DEFAULT_IDLE_TIMEOUT, Engine, EngineConfig};
+use media_transcriber_core::{DEFAULT_IDLE_TIMEOUT, Engine, EngineConfig, Pcm16kMono};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::audio::capture::{CaptureError, Limits, Recorder, Source};
+use crate::audio::capture::{CaptureError, Limits, Listener, Recorder, Source};
 use crate::audio::mic::Microphone;
 use crate::config::{self, Overrides, Settings};
 use crate::error::{DictateError, Exit};
 use crate::record::capture_warnings;
 use crate::transcribe::{Outcome, Prepared};
+
+mod live;
+use live::{Heard, Live, Look, Pace};
 
 /// The protocol version this binary speaks.
 pub const PROTOCOL: u64 = 1;
@@ -51,6 +58,9 @@ enum Request {
         model: Option<String>,
         device: Option<String>,
         prompt: Option<String>,
+        /// Send the words while they are said, as `partial`.
+        #[serde(default)]
+        preview: bool,
     },
     /// Stop recording and transcribe.
     Stop { id: String },
@@ -64,7 +74,7 @@ enum Request {
 pub enum Event {
     Ready {
         version: &'static str,
-        capabilities: [&'static str; 2],
+        capabilities: [&'static str; 3],
     },
     /// The microphone is open: the user can speak.
     Recording {
@@ -72,6 +82,13 @@ pub enum Event {
         device: String,
         sample_rate: u32,
         channels: u16,
+    },
+    /// The last words so far. The next one replaces it, and only the `final`
+    /// counts.
+    Partial {
+        id: String,
+        text: String,
+        language: Option<String>,
     },
     /// The recording ended, on `stop` or at its limit; transcribing.
     Processing {
@@ -213,6 +230,14 @@ pub trait Decoder: Send + 'static {
     type Job: Send + 'static;
     /// Gets ready for `job` while its audio is recorded.
     fn preload(&mut self, job: &Self::Job);
+    /// The words in `audio`, the last seconds of the recording. `None` when
+    /// they are no longer wanted.
+    fn preview(
+        &mut self,
+        job: &Self::Job,
+        audio: Vec<f32>,
+        look: &Look,
+    ) -> Result<Option<Heard>, DictateError>;
     fn transcribe(
         &mut self,
         job: Self::Job,
@@ -273,6 +298,24 @@ impl Decoder for Whisper {
         let _ = self.engine(job).load(job.model());
     }
 
+    fn preview(
+        &mut self,
+        job: &Prepared,
+        audio: Vec<f32>,
+        look: &Look,
+    ) -> Result<Option<Heard>, DictateError> {
+        let options = job.preview_options(look.language.as_deref(), self.heard.as_deref())?;
+        let audio = Pcm16kMono::try_new(audio)?;
+        let engine = self.engine(job);
+        let preview = engine.preview(job.model(), audio, &options, &look.cancel)?;
+        Ok(preview.map(|preview| Heard {
+            text: preview.text,
+            certain: preview.language.as_ref().is_some_and(|l| l.certain),
+            language: preview.language.map(|l| l.code),
+            speech_secs: preview.speech_secs,
+        }))
+    }
+
     fn transcribe(
         &mut self,
         job: Prepared,
@@ -298,6 +341,12 @@ pub enum Input {
     Line(String),
     /// stdin closed: the plugin is gone.
     Eof,
+    /// The worker finished a preview.
+    Heard {
+        id: String,
+        heard: Result<Option<Heard>, DictateError>,
+        took: Duration,
+    },
     /// The worker finished a transcription.
     Done {
         id: String,
@@ -307,6 +356,12 @@ pub enum Input {
 
 enum Work<J> {
     Preload(J),
+    Preview {
+        id: String,
+        job: J,
+        listener: Listener,
+        look: Look,
+    },
     Transcribe {
         id: String,
         job: J,
@@ -373,14 +428,16 @@ where
         out,
         active: None,
         pending: HashSet::new(),
+        pace: Pace::default(),
     };
     server.emit(&Event::Ready {
         version: env!("CARGO_PKG_VERSION"),
-        capabilities: ["batch", "cancel"],
+        capabilities: ["batch", "cancel", "preview"],
     })?;
     loop {
         match inputs.recv_timeout(TICK) {
             Ok(Input::Line(line)) => server.on_line(&line)?,
+            Ok(Input::Heard { id, heard, took }) => server.on_heard(id, heard, took)?,
             Ok(Input::Done { id, result }) => server.on_done(id, result)?,
             Ok(Input::Eof) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
             Err(RecvTimeoutError::Timeout) => server.on_tick()?,
@@ -393,6 +450,19 @@ fn work_on<D: Decoder>(mut decoder: D, work: &Receiver<Work<D::Job>>, done: &Sen
     loop {
         match work.recv_timeout(IDLE_CHECK) {
             Ok(Work::Preload(job)) => decoder.preload(&job),
+            Ok(Work::Preview {
+                id,
+                job,
+                listener,
+                look,
+            }) => {
+                let started = Instant::now();
+                let heard = preview(&mut decoder, &job, &listener, &look);
+                let took = started.elapsed();
+                if done.send(Input::Heard { id, heard, took }).is_err() {
+                    return;
+                }
+            }
             Ok(Work::Transcribe {
                 id,
                 job,
@@ -410,9 +480,32 @@ fn work_on<D: Decoder>(mut decoder: D, work: &Receiver<Work<D::Job>>, done: &Sen
     }
 }
 
+/// Listens to the last seconds of a recording, unless it ended.
+fn preview<D: Decoder>(
+    decoder: &mut D,
+    job: &D::Job,
+    listener: &Listener,
+    look: &Look,
+) -> Result<Option<Heard>, DictateError> {
+    if look.cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    let Some(tail) = listener.tail(live::HEARS) else {
+        return Ok(None);
+    };
+    let starts_midway = tail.starts_midway();
+    let heard = decoder.preview(job, tail.samples, look)?;
+    Ok(heard.map(|heard| Heard {
+        text: live::from_a_whole_word(heard.text, starts_midway),
+        ..heard
+    }))
+}
+
 /// The recording in progress.
 struct Active<J> {
     id: String,
+    /// Before the recorder, so a preview is given up first.
+    live: Option<Live>,
     recorder: Recorder,
     job: J,
     max_seconds: u64,
@@ -425,6 +518,7 @@ struct Server<'a, P: Platform, W: Write> {
     active: Option<Active<P::Job>>,
     /// Transcriptions whose result is still wanted.
     pending: HashSet<String>,
+    pace: Pace,
 }
 
 impl<P: Platform, W: Write> Server<'_, P, W> {
@@ -449,6 +543,7 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
                 model,
                 device,
                 prompt,
+                preview,
             }) => {
                 let overrides = Overrides {
                     language: language.as_deref(),
@@ -457,14 +552,19 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
                     prompt: prompt.as_deref(),
                     ..Overrides::default()
                 };
-                self.on_start(id, &overrides)
+                self.on_start(id, &overrides, preview)
             }
             Ok(Request::Stop { id }) => self.on_stop(&id),
             Ok(Request::Cancel { id }) => self.on_cancel(id),
         }
     }
 
-    fn on_start(&mut self, id: String, overrides: &Overrides<'_>) -> std::io::Result<()> {
+    fn on_start(
+        &mut self,
+        id: String,
+        overrides: &Overrides<'_>,
+        preview: bool,
+    ) -> std::io::Result<()> {
         if self.active.is_some() {
             let message = "A dictation is already recording";
             return self.emit(&error(Some(id), Code::Busy, message));
@@ -494,8 +594,10 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
             sample_rate: format.sample_rate,
             channels: format.channels,
         })?;
+        self.pace.restart();
         self.active = Some(Active {
             id,
+            live: (preview && settings.preview).then(|| Live::new(Instant::now())),
             recorder,
             job,
             max_seconds: settings.max_seconds,
@@ -522,6 +624,27 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
         self.emit(&Event::Cancelled { id })
     }
 
+    fn on_heard(
+        &mut self,
+        id: String,
+        heard: Result<Option<Heard>, DictateError>,
+        took: Duration,
+    ) -> std::io::Result<()> {
+        let active = self.active.as_mut().filter(|active| active.id == id);
+        // The recording may have ended meanwhile.
+        let Some(live) = active.and_then(|active| active.live.as_mut()) else {
+            return Ok(());
+        };
+        let Some(heard) = live.heard(heard, took, &mut self.pace, Instant::now()) else {
+            return Ok(());
+        };
+        self.emit(&Event::Partial {
+            id,
+            text: heard.text,
+            language: heard.language,
+        })
+    }
+
     fn on_done(
         &mut self,
         id: String,
@@ -538,12 +661,21 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
     }
 
     fn on_tick(&mut self) -> std::io::Result<()> {
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.recorder.is_finished())
-        {
-            self.finish()?;
+        let Some(active) = &mut self.active else {
+            return Ok(());
+        };
+        if active.recorder.is_finished() {
+            return self.finish();
+        }
+        if let Some(look) = active.live.as_mut().and_then(|l| l.due(Instant::now())) {
+            // Without the worker there are no previews; the end of the
+            // recording reports it.
+            let _ = self.jobs.send(Work::Preview {
+                id: active.id.clone(),
+                job: active.job.clone(),
+                listener: active.recorder.listener(),
+                look,
+            });
         }
         Ok(())
     }
@@ -553,6 +685,7 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
         let Some(active) = self.active.take() else {
             return Ok(());
         };
+        drop(active.live);
         let captured = match active.recorder.stop() {
             Ok(captured) => captured,
             Err(failure) => return self.emit(&error_for(active.id, &failure.into())),

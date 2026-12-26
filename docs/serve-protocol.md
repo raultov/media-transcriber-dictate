@@ -27,7 +27,7 @@ Client to server:
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `start` | `id`; optional `language`, `model`, `device`, `prompt` | Open the microphone and record. The optional fields override the user's settings file |
+| `start` | `id`; optional `language`, `model`, `device`, `prompt`, `preview` | Open the microphone and record. The first four override the user's settings file; `preview: true` asks for `partial` events |
 | `stop` | `id` | Stop recording and transcribe |
 | `cancel` | `id` | Discard the recording, or the transcription in progress |
 
@@ -37,6 +37,7 @@ Server to client:
 |---|---|---|
 | `ready` | `version`, `capabilities` | The server runs. Sent once, first |
 | `recording` | `id`, `device`, `sample_rate`, `channels` | The microphone is open: the user can speak |
+| `partial` | `id`, `text`, `language` | The last words so far, while recording. The next one replaces it, and only the `final` counts |
 | `processing` | `id`, `audio_secs`, `limit_reached` | The recording ended, on `stop` or at its limit; transcribing |
 | `final` | `id`, `text` and the rest of `record --output json`: `language`, `audio_secs`, `model`, `vad`, `backend`, `warnings`, `timings` | The text. Empty when there was no speech: insert nothing |
 | `cancelled` | `id` | Discarded |
@@ -67,6 +68,14 @@ A dictation:
 - **The limit** (`max_seconds` in the settings, 120 by default) stops the
   recording on its own: `processing` with `limit_reached: true`, then the
   `final`, whose `warnings` say so.
+- **`partial` is only to be shown.** It comes when the `start` had
+  `preview: true`, unless the settings say `preview = false`, and any number
+  of times, none included. It holds the words of the last 8 seconds, from `…`
+  on when there are more before, and makes more mistakes than the `final`,
+  which is transcribed anew. The server rests twice as long as each one
+  takes, gives up the one it is making when the recording ends, and stops
+  after two in a row that took over 1.5 s. Servers before 0.3.0 ignore
+  `preview`; the others list it in the `capabilities` of `ready`.
 - **A bad line** gets `error` `INVALID_REQUEST`, and another `v` gets
   `INCOMPATIBLE_PROTOCOL`, before anything opens the microphone. The server
   goes on.
