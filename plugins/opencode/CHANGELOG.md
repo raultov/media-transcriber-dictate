@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [0.4.0] - 2026-12-26
+
+### Added
+
+- The footer shows the last words you said while you speak, with
+  `media-dictate` 0.3.0. Only to be seen: the text that goes into the prompt
+  is still transcribed from the whole recording when you stop. `preview =
+  false` in the settings of `media-dictate` turns them off.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

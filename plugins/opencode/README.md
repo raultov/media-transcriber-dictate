@@ -30,7 +30,7 @@ By hand:
 
 The plugin looks for `media-dictate` on PATH, then in `~/.cargo/bin` and
 Homebrew's directories. Pin a version with
-`@raultov/opencode-media-dictate@0.3.0`.
+`@raultov/opencode-media-dictate@0.4.0`.
 
 ### Update
 
@@ -106,6 +106,27 @@ so the draft cannot be sent without the dictation. Hold Space again
 meanwhile to go on with the next sentence. Dictation is refused in shell
 mode.
 
+### The words while you speak
+
+After a few seconds the last words you said take the place of the hints in the
+footer:
+
+```text
+● 0:07  …completar un fondo de asistencia en favor de los países
+```
+
+They are a quick look, with more mistakes than the text you will get: when you
+stop, the whole recording is transcribed again and only that goes into the
+prompt. They cost about one CPU core while you speak, and turn themselves off
+on a machine too slow for them. To never see them, put this in
+`~/.config/media-transcriber-dictate/config.toml`:
+
+```toml
+preview = false
+```
+
+They need `media-dictate` 0.3.0.
+
 ### Another key than Space
 
 The `key` option changes it, for instance to `f8`; Space then only types
@@ -141,7 +162,7 @@ the protocol is in [`docs/serve-protocol.md`](../../docs/serve-protocol.md).
 ```bash
 bun install          # or npm install
 bun run typecheck
-npm test             # protocol, binary lookup and setup, with Node 23.6 or later
+npm test             # protocol, binary lookup, setup and the like, with Node 23.6 or later
 python3 scripts/check_opencode.py --binary ../../target/release/media-dictate \
     --clip clip.wav --clip-text "words said in the clip"
 ```
