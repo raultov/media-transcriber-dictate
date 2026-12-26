@@ -1,0 +1,43 @@
+# Prototype branch: what a live preview costs on machines slower than ours.
+# Nothing is published from here.
+name: Preview cost
+on:
+  push:
+    branches: [proto/live-preview]
+permissions:
+  contents: read
+env:
+  # As in the released binaries.
+  GGML_NATIVE: "OFF"
+  WHISPER_NATIVE: "OFF"
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-latest, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: proto/previewbench
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Build
+        run: cargo build --release
+      - name: Model and clip
+        run: |
+          curl -sSfL -o base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
+          curl -sSfL -o jfk.wav https://github.com/ggml-org/whisper.cpp/raw/v1.8.2/samples/jfk.wav
+          for i in 1 2 3 4 5; do printf 'jfk.wav\ten\n'; done > list.tsv
+      - name: Machine
+        run: |
+          (sysctl -n machdep.cpu.brand_string hw.physicalcpu hw.logicalcpu || lscpu | grep -E 'Model name|^CPU\(s\)|Thread' || true) 2>/dev/null
+          python3 -c "import os,platform; print(platform.processor(), os.cpu_count())" || true
+      - name: Cost
+        run: |
+          for t in 1 2 3 4; do
+            echo "== $t threads"
+            T=$t AT="10" CONFIGS="8:0:1 8:512:1 6:384:1" ./target/release/previewbench base.bin list.tsv 2>/dev/null > t.tsv
+            PYTHONUTF8=1 python3 tail.py t.tsv
+          done

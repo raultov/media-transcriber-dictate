@@ -1,0 +1,8 @@
+[package]
+name = "previewbench"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+whisper-rs = "0.16"
+hound = "3.5"
+[workspace]
