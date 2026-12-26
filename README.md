@@ -44,7 +44,7 @@ formula first on Homebrew 7, else npm),
 downloads the `base` Whisper model if no model is installed, and adds the
 plugin to OpenCode with `opencode plugin add`. It shows and asks before each
 step; `--yes` skips the questions, and `npx @raultov/opencode-media-dictate
-remove` takes the plugin out again. Then press `Ctrl+X` `D` in OpenCode.
+remove` takes the plugin out again. Then hold Space in OpenCode to dictate.
 
 ### One-prompt install (any AI agent)
 
@@ -61,7 +61,7 @@ Install media-dictate, local dictation for terminal coding agents, on this machi
    Verify with: media-dictate --version (add the install directory to PATH if it is not found).
 2. Run media-dictate doctor. If it says the model is missing, run: media-dictate models download base
 3. If OpenCode is installed, run: opencode plugin add @raultov/opencode-media-dictate
-4. Report what you installed, and tell me to press Ctrl+X then D in OpenCode to dictate.
+4. Report what you installed, and tell me to hold Space in OpenCode to dictate.
 ```
 
 ### macOS
@@ -162,6 +162,19 @@ media-dictate doctor                  # is this machine ready to dictate?
 media-dictate models download base    # unless media-transcriber-mcp has it already
 media-dictate record                  # speak; Enter stops, Esc cancels
 ```
+
+### Update
+
+```bash
+brew update && brew upgrade media-transcriber-dictate            # Homebrew
+npm install -g @raultov/media-transcriber-dictate@latest         # npm
+opencode plugin update @raultov/opencode-media-dictate           # the OpenCode plugin
+```
+
+With the shell or PowerShell installer, or Cargo, run the install command
+again. The plugin's README says
+[what to do](plugins/opencode/README.md#update) if OpenCode answers that the
+plugin is not configured.
 
 ## Dictate
 

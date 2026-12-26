@@ -32,6 +32,25 @@ The plugin looks for `media-dictate` on PATH, then in `~/.cargo/bin` and
 Homebrew's directories. Pin a version with
 `@raultov/opencode-media-dictate@0.2.0`.
 
+### Update
+
+The plugin and `media-dictate` are updated apart:
+
+```bash
+brew update && brew upgrade media-transcriber-dictate   # or: npm install -g @raultov/media-transcriber-dictate@latest
+opencode plugin update @raultov/opencode-media-dictate
+```
+
+Then close OpenCode and open it again. `opencode plugin check` says which
+plugins have an update.
+
+If it answers `Plugin is not configured`:
+
+- **Run it again after a few seconds.** OpenCode loads the plugins of a folder
+  the first time it is used there, and may answer before it has.
+- **If you pinned a version,** `update` does not move it: change the version
+  in OpenCode's configuration instead.
+
 ### Options
 
 `opencode plugin add` gives the plugin no options. To set them, list it in
