@@ -243,7 +243,7 @@ async function setup(yes, deps) {
     deps.out(`Add it with: opencode plugin add ${PACKAGE}`)
     return 0
   }
-  deps.out("Ready. In OpenCode, press Ctrl+X then D to dictate; Enter stops and Esc cancels.")
+  deps.out("Ready. In OpenCode, hold Space to dictate and release it to insert the text; Esc cancels.")
   return 0
 }
 

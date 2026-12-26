@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [0.3.0] - unreleased
+
+### Added
+
+- The `key` option changes the key to hold or tap, Space by default, to a
+  function key, also with modifiers: `f8`, `ctrl+f8`. It records as soon as
+  the key is pressed, because it does not have to be told from typing.
+
+### Changed
+
+- `npx @raultov/opencode-media-dictate` ends by saying to hold Space, not to
+  press Ctrl+X D.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

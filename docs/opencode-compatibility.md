@@ -55,6 +55,13 @@ permission request that opens meanwhile gets none of its repeats.
 If Space is held while the previous text is still on its way, the recording
 starts as soon as that text is in the draft.
 
+The `key` option changes Space for a function key, with or without
+modifiers. It types nothing, so there is nothing to tell apart: the first
+press starts, on any draft, and the key may take 1.2 s to repeat before it
+counts as released. In shell mode it says why it does not dictate. Keys that
+type are refused, and so are letters with Ctrl or Alt: with the modifier
+released first, the letter's repeats would go into the draft.
+
 ## How the text reaches the prompt
 
 OpenCode's plugin API has no call to write into the prompt draft, and its
@@ -143,6 +150,12 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `space-types` | Spaces typed, repeated quickly and pasted, with and without bracketed paste: only spaces, no server started |
 | `tap-mode` | `/voice tap`: a tap starts, another inserts; with text, a tap types a space and a hold dictates |
 | `tap-long-press` | A tap that lasts over a second is still one tap, and types nothing |
+| `key-hold` | `key: "f8"`: F8 starts before it repeats and inserts when it is released; a held Space types spaces |
+| `key-with-modifier` | `key: "ctrl+f8"`: the same |
+| `key-short` | F8 pressed and released at once: ends on its own, and the text is inserted |
+| `key-tap` | `/voice tap` with F8: a tap starts with text in the prompt, another inserts |
+| `key-elsewhere` | F8 in a dialog, in shell mode and with `/voice off`: no server started; shell mode says why, once |
+| `key-invalid` | `key: "g"`: refused with a message, and Space dictates |
 | `voice-off` | `/voice off`: a held Space types spaces; `<leader>d` still dictates |
 | `voice-dialog` | `/voice` asks; the choice survives a restart; `/voice nada` is refused |
 | `in-a-session` | The same in a session's prompt, which is not the start screen's |
@@ -173,12 +186,14 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | 2026-12-20 | 2.6.6 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Phase 4B: 27 of 27 checks pass, 0 messages sent, 0 servers left |
 | 2026-12-20 | 2.6.6 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Packed npm tarball (`--package`): 28 of 28 checks pass, 0 messages sent, 0 servers left |
 | 2026-12-25 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.2.0, packed npm tarball: 43 of 43 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
+| 2026-12-26 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.3.0, packed npm tarball, with the published binary 0.2.0: 49 of 49 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 
 Holding and tapping Space was also checked in two real terminals on a
 virtual X screen, with the X server's own key repeat (500 ms, then every
 30 ms): Terminator 2.1.5 (VTE 0.84) and Warp 0.2026.12.09. In both, the
 recording starts 0.6 s after pressing Space and stops 0.3 s after releasing
-it, and a press of 0.4 s types a space.
+it, and a press of 0.4 s types a space. F8 as the `key`, checked in
+Terminator, starts 0.03 s after pressing it.
 
 ## Known limitations
 

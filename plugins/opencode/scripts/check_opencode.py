@@ -137,15 +137,16 @@ class Tui:
         time.sleep(0.8)
 
     @contextmanager
-    def holding_space(self, delay: float = 0.5, every: float = 0.03):
-        """Space held down as a terminal sends it: once, after the system's
-        delay again every few milliseconds, and nothing when it is released."""
+    def holding_space(self, delay: float = 0.5, every: float = 0.03, key: str = "Space"):
+        """Space, or another key, held down as a terminal sends it: once,
+        after the system's delay again every few milliseconds, and nothing
+        when it is released."""
         released = threading.Event()
 
         def repeat() -> None:
             pause = delay
             while True:
-                tmux("send-keys", "-t", self.name, "Space")
+                tmux("send-keys", "-t", self.name, key)
                 if released.wait(pause):
                     return
                 pause = every
@@ -732,6 +733,90 @@ def check_tap_long_press(t: Tui):
     return still and t.draft() == [f"{TEXT}x"], {"still_recording": still, "draft": t.draft()}
 
 
+def check_key_hold(t: Tui):
+    """With `key`, F8 is held instead of Space. It types nothing, so the
+    microphone opens before the key even repeats, and Space only types."""
+    hinted = "mantén F8 para dictar" in t.screen()
+    t.type("Revisa")
+    with t.holding_space():
+        time.sleep(1.5)
+    spaces = t.fake_log() == [] and "● REC" not in t.screen()
+    t.keys("C-u")
+    t.type("Revisa")
+    with t.holding_space(delay=2, key="F8"):
+        t.recording(timeout=1.5)
+        at_once = "start d1" in t.fake_log()
+    t.keys("Escape")
+    t.wait_for(lambda s: "cancelado" in s, 5, "the cancellation")
+    with t.holding_space(key="F8"):
+        t.recording()
+        time.sleep(1.5)
+        held = "● REC" in t.screen()
+    t.inserted()
+    t.type("x")
+    ok = hinted and spaces and at_once and held and t.draft() == [f"Revisa {TEXT}x"]
+    return ok, {"draft": t.draft(), "hint": hinted, "space_types": spaces, "at_once": at_once, "held": held}
+
+
+def check_key_modifier(t: Tui):
+    with t.holding_space(key="C-F8"):
+        t.recording()
+        time.sleep(1.5)
+    t.inserted()
+    return t.draft() == [TEXT], t.draft()
+
+
+def check_key_short(t: Tui):
+    """F8 pressed and released at once: it ends on its own, and what was said
+    meanwhile is not lost."""
+    t.keys("F8")
+    t.recording()
+    t.inserted(timeout=4)
+    return t.draft() == [TEXT], {"draft": t.draft(), "log": t.fake_log()}
+
+
+def check_key_tap(t: Tui):
+    """`/voice tap` with F8: a tap starts also with text in the prompt."""
+    t.voice("tap")
+    t.type("Revisa")
+    t.keys("F8")
+    how = "F8 acaba" in t.recording()
+    time.sleep(1)
+    t.keys("F8")
+    t.inserted()
+    return how and t.draft() == [f"Revisa {TEXT}"], t.draft()
+
+
+def check_key_elsewhere(t: Tui):
+    """F8 in a dialog does nothing, and in shell mode says why it does not
+    dictate, once however long it is held. With `/voice off` it does nothing."""
+    t.keys("C-p", "F8")
+    time.sleep(0.5)
+    quiet = "● REC" not in t.screen()
+    t.keys("Escape")
+    t.type("!")
+    t.type("ls")
+    with t.holding_space(key="F8"):
+        time.sleep(1.5)
+        told = t.screen().count("modo shell: sal")
+    draft = t.draft()
+    t.keys("Escape", "C-u")
+    t.voice("off")
+    t.keys("F8")
+    time.sleep(0.8)
+    ok = quiet and told == 1 and draft[0] == "ls" and t.fake_log() == [] and "● REC" not in t.screen()
+    return ok, {"quiet": quiet, "told": told, "draft": draft, "log": t.fake_log()}
+
+
+def check_key_invalid(t: Tui):
+    """A key that types is refused, and Space goes on dictating."""
+    told = "no admite «g»" in t.wait_for(lambda s: "no admite" in s, 5, "the refusal")
+    t.type("grande")
+    t.hold_and_say()
+    t.inserted()
+    return told and t.draft() == [f"grande {TEXT}"], {"told": told, "draft": t.draft()}
+
+
 def check_voice_off(t: Tui):
     t.voice("off")
     t.type("a")
@@ -754,7 +839,7 @@ def check_voice_dialog(t: Tui):
     screen = t.wait_for(lambda s: "Dictar con Espacio" in s, 5, "the dialog")
     listed = all(title in screen for title in ("Mantener Espacio", "Tocar Espacio", "Desactivar"))
     t.keys("Down", "Enter")
-    t.wait_for(lambda s: "Voz: tocar espacio" in s, 5, "the choice")
+    t.wait_for(lambda s: "Voz: tocar Espacio" in s, 5, "the choice")
     t.open()
     t.wait_for(lambda s: "toca Espacio para dictar" in s, 5, "the hint of the stored mode")
     t.type("/voice nada")
@@ -815,6 +900,12 @@ CHECKS = {
     "space-types": (check_space_types, {}),
     "tap-mode": (check_tap_mode, {}),
     "tap-long-press": (check_tap_long_press, {}),
+    "key-hold": (check_key_hold, {"options": {"key": "f8"}}),
+    "key-with-modifier": (check_key_modifier, {"options": {"key": "ctrl+f8"}}),
+    "key-short": (check_key_short, {"options": {"key": "f8"}}),
+    "key-tap": (check_key_tap, {"options": {"key": "F8"}}),
+    "key-elsewhere": (check_key_elsewhere, {"options": {"key": "f8"}}),
+    "key-invalid": (check_key_invalid, {"options": {"key": "g"}}),
     "voice-off": (check_voice_off, {}),
     "voice-dialog": (check_voice_dialog, {}),
     "in-a-session": (check_in_a_session, {"sends": 1}),
@@ -955,7 +1046,7 @@ def main() -> int:
             case = root / name
             case.mkdir()
             used = binary if setup.get("real") else setup.get("binary", str(FAKE))
-            options = {"binary": used}
+            options = {"binary": used} | setup.get("options", {})
             fake = {"log": str(case / "fake.log")} | setup.get("fake", {})
             extra_env = {"FAKE_DICTATE": json.dumps(fake)}
             if setup.get("on_path"):

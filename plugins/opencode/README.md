@@ -55,14 +55,15 @@ If it answers `Plugin is not configured`:
 
 `opencode plugin add` gives the plugin no options. To set them, list it in
 OpenCode's `cli.json` (`~/.config/opencode/cli.json`) instead, where a
-terminal-only plugin also stays active against a remote server:
+terminal-only plugin also stays active against a remote server. If
+`opencode.json` lists it already, take it out of there:
 
 ```json
 {
   "plugins": [
     {
       "package": "@raultov/opencode-media-dictate",
-      "options": { "binary": "/path/to/media-dictate", "bind": "<leader>d" }
+      "options": { "key": "f8" }
     }
   ]
 }
@@ -71,7 +72,8 @@ terminal-only plugin also stays active against a remote server:
 | Option | Default | Meaning |
 |---|---|---|
 | `binary` | found as above | The binary |
-| `bind` | `<leader>d` | A shortcut that starts and stops dictation, besides Space |
+| `key` | `space` | The key to hold, or to tap with `/voice tap`: Space or a function key, also with modifiers, such as `f8` or `ctrl+f8` |
+| `bind` | `<leader>d` | A shortcut that starts and stops dictation, besides that key |
 | `language`, `model`, `device` | media-dictate's settings | Override `~/.config/media-transcriber-dictate/config.toml` for OpenCode only |
 
 ## Use
@@ -103,6 +105,16 @@ the text is on its way it shows `transcribiendo…`, and Enter does nothing,
 so the draft cannot be sent without the dictation. Hold Space again
 meanwhile to go on with the next sentence. Dictation is refused in shell
 mode.
+
+### Another key than Space
+
+The `key` option changes it, for instance to `f8`; Space then only types
+spaces. A function key types nothing, so it records as soon as it is pressed,
+with no half-second wait, and `/voice tap` works with text in the prompt too.
+Released at once, it still records for a bit over a second.
+
+Pick one your terminal and desktop do not use: many terminals take F1, F10
+or F11. Other keys are refused, because they would type while they are held.
 
 ### Languages
 

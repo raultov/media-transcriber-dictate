@@ -327,7 +327,8 @@ With the plugin ([`plugins/opencode`](plugins/opencode)), hold Space in OpenCode
 prompt, speak once the footer shows `● REC`, and release it: the text goes in
 at the cursor, and nothing is sent. `/voice tap` changes it to one tap to
 start and another to stop, and `/voice off` leaves only the shortcut,
-`<leader>d`. Esc cancels. The plugin runs `media-dictate serve`, which keeps
+`<leader>d`. The plugin's [`key` option](plugins/opencode/README.md#options)
+changes Space for a function key. Esc cancels. The plugin runs `media-dictate serve`, which keeps
 the model loaded between dictations and speaks the JSON-lines protocol in
 [`docs/serve-protocol.md`](docs/serve-protocol.md).
 [`docs/opencode-compatibility.md`](docs/opencode-compatibility.md) explains

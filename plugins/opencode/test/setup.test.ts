@@ -82,7 +82,7 @@ describe("setup", () => {
     assert.equal(await main([], machine.deps), 0)
     assert.deepEqual(changes(machine.ran), [`opencode plugin add ${PACKAGE}`])
     assert.equal(machine.asked.length, 1)
-    assert.match(machine.lines.join("\n"), /Ctrl\+X then D/)
+    assert.match(machine.lines.join("\n"), /hold Space/)
   })
 
   test("an installed plugin is left alone", async () => {

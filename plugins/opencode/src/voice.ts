@@ -1,17 +1,43 @@
 /**
- * Space as the dictation key: held down to talk, or tapped to start and stop.
+ * The dictation key: held down to talk, or tapped to start and stop. Space,
+ * unless the user chose a function key.
  *
  * A terminal does not tell that a key was released, and OpenCode does not ask
  * for it from those that could. What a held key does send is the system's key
  * repeat: after a first delay, the same key again every 30 to 90 ms, faster
  * than anyone taps it. So the repeats tell a hold, and their absence its end.
+ *
+ * Space has to be told from typing, and a function key does not: it types
+ * nothing, so its first press dictates already.
  */
 
-/** How Space dictates: while held, with a tap, or not at all. */
+/** How the key dictates: while held, with a tap, or not at all. */
 export type VoiceMode = "hold" | "tap" | "off"
 
 export const isVoiceMode = (value: string): value is VoiceMode =>
   value === "hold" || value === "tap" || value === "off"
+
+const FUNCTION_KEY = /^(?:(?:ctrl|alt|shift|super)\+)*f(?:[1-9]|1\d|2[0-4])$/
+
+/**
+ * The dictation key the user asked for, as OpenCode binds it: `space`, or a
+ * function key with or without modifiers. Undefined for any other. One that
+ * types would do so while it is held, and so would a letter with Ctrl when
+ * Ctrl is released first.
+ */
+export function dictationKey(asked: string): string | undefined {
+  const key = asked.trim().toLowerCase()
+  return key === "space" || FUNCTION_KEY.test(key) ? key : undefined
+}
+
+/** The key as the user reads it: `ctrl+f8` is «Ctrl+F8». */
+export function keyName(key: string): string {
+  if (key === "space") return "Espacio"
+  return key
+    .split("+")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("+")
+}
 
 /** The longest gap between repeats: 30 ms by default on Linux and Windows, 90 on macOS. */
 const REPEAT_MS = 120
@@ -26,18 +52,25 @@ const RELEASE_MS = 250
  * is taken for it: nobody dictates in that time.
  */
 const TAP_MS = 700
+/**
+ * How long a key that dictates from its first press may take to repeat. One
+ * released before that records for this long.
+ */
+const QUIET_REPEAT_MS = 1_200
 
-/** What a Space from the terminal is. */
+/** What a press of the dictation key is. */
 export type Press =
   /** A space like any other, as far as can be told yet. */
   | "space"
-  /** One more repeat of a key that is being held. */
+  /** The key is being held. */
   | "hold"
   /** A repeat of a press that was already taken: never a space. */
   | "repeat"
 
-/** Tells what each Space is from when it arrives. Times are in milliseconds. */
-export class SpaceKey {
+/** Tells what each press is from when it arrives. Times are in milliseconds. */
+export class DictationKey {
+  /** Whether it types nothing, and so cannot be anything but a dictation. */
+  readonly quiet: boolean
   private last = Number.NEGATIVE_INFINITY
   /** While a press is taken: how long its next repeat may take. */
   private grace: number | undefined
@@ -45,7 +78,11 @@ export class SpaceKey {
   /** When the first of the repeats arrived. */
   private since = 0
   /** Spaces from this key press, the last one included. */
-  private count = 0
+  private count = 1
+
+  constructor(key = "space") {
+    this.quiet = key !== "space"
+  }
 
   /** Spaces this hold typed before the one that told it. */
   get typed(): number {
@@ -61,6 +98,7 @@ export class SpaceKey {
       return "repeat"
     }
     this.grace = undefined
+    if (this.quiet) return "hold"
     if (gap > REPEAT_MS) {
       // A new press, or the first repeat of the one before, which typed a
       // space too unless it was taken.
@@ -80,7 +118,7 @@ export class SpaceKey {
    * repeat.
    */
   takeHold(): void {
-    this.grace = RELEASE_MS
+    this.grace = this.quiet ? QUIET_REPEAT_MS : RELEASE_MS
   }
 
   /** The tap just seen starts or stops a dictation: if it lasts, its repeats type nothing. */
@@ -94,6 +132,6 @@ export class SpaceKey {
   }
 
   released(now: number): boolean {
-    return now - this.last > RELEASE_MS
+    return now - this.last > (this.grace ?? RELEASE_MS)
   }
 }

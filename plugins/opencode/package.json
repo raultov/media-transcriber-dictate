@@ -1,6 +1,6 @@
 {
   "name": "@raultov/opencode-media-dictate",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Dictate into the OpenCode prompt, transcribed on this machine by media-dictate; nothing is sent until you press Enter",
   "keywords": [
     "opencode",
