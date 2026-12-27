@@ -40,7 +40,7 @@ vulkan = ["media-transcriber-core/vulkan"]
 metal = ["media-transcriber-core/metal"]
 
 [dependencies]
-media-transcriber-core = "0.2.1"
+media-transcriber-core = "0.2.2"
 clap = { version = "4.6.0", features = ["derive"] }
 # Microphone capture. On Linux it needs the ALSA headers (libasound2-dev).
 cpal = "0.18.2"
@@ -65,11 +65,11 @@ tempfile = "3.10.1"
 # whisper.cpp as media-transcriber-mcp patches it (its vendor/README.md). A
 # Vulkan build opens the loader at run time instead of linking it, so it also
 # starts where there is none; a model that does not fit on the GPU is an error
-# and not the end of the process; and Windows builds are optimized. It only
-# applies to builds from this repository: `cargo install` from crates.io uses
-# the upstream crate.
+# and not the end of the process; the audio is not encoded again after detecting
+# its language; and Windows builds are optimized. It only applies to builds from
+# this repository: `cargo install` from crates.io uses the upstream crate.
 [patch.crates-io]
-whisper-rs-sys = { git = "https://github.com/raultov/media-transcriber-mcp", rev = "5238138d5748549beb4d039bfd13b30eeed733ad" }
+whisper-rs-sys = { git = "https://github.com/raultov/media-transcriber-mcp", rev = "e2a01f96b95c214369142a6090bafc51380c8417" }
 
 # The profile that 'dist' builds the release binaries with. Inside the
 # media-transcriber/ development workspace the workspace's own copy applies.
