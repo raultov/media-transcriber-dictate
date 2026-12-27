@@ -4,7 +4,7 @@ Dictate into the OpenCode prompt. The audio is transcribed on this machine by
 `media-dictate`; the text lands in the draft and nothing is sent until you
 press Enter.
 
-Checked on OpenCode 2.6.7 on Ubuntu 26.04.
+Checked on OpenCode 2.6.7 on Ubuntu 26.04, and by hand on a MacBook Air M1.
 
 ## Install
 

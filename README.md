@@ -7,9 +7,9 @@ The audio never leaves the computer: it is decoded locally with
 the same Whisper engine as
 [media-transcriber-mcp](https://github.com/raultov/media-transcriber-mcp).
 
-> **Status: early.** Checked on Ubuntu 26.04 with OpenCode 2.6.6; macOS and
-> Windows builds are published but not yet checked by hand. OpenCode comes
-> first; Claude Code follows with the same binary.
+> **Status: early.** Checked on Ubuntu 26.04 with OpenCode 2.6.7, and by hand
+> on a MacBook Air M1; the Windows build is published but not yet checked by
+> hand. OpenCode comes first; Claude Code follows with the same binary.
 
 ## Why
 
