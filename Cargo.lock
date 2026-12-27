@@ -703,8 +703,9 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "media-transcriber-core"
-version = "0.2.0"
-source = "git+https://github.com/raultov/media-transcriber-core?rev=e0b8ef9ee932f42b7f2ffb1e7e914bb61a271331#e0b8ef9ee932f42b7f2ffb1e7e914bb61a271331"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a456093946ef68457ac9a01a4edf8a6d81dce9809b3a9f597c41dd5ea59435ed"
 dependencies = [
  "thiserror 2.0.18",
  "whisper-rs",

@@ -40,7 +40,7 @@ vulkan = ["media-transcriber-core/vulkan"]
 metal = ["media-transcriber-core/metal"]
 
 [dependencies]
-media-transcriber-core = "0.2.0"
+media-transcriber-core = "0.2.1"
 clap = { version = "4.6.0", features = ["derive"] }
 # Microphone capture. On Linux it needs the ALSA headers (libasound2-dev).
 cpal = "0.18.2"
@@ -70,8 +70,6 @@ tempfile = "3.10.1"
 # the upstream crate.
 [patch.crates-io]
 whisper-rs-sys = { git = "https://github.com/raultov/media-transcriber-mcp", rev = "5238138d5748549beb4d039bfd13b30eeed733ad" }
-# TEMPORARY, until media-transcriber-core 0.2.1 is published.
-media-transcriber-core = { git = "https://github.com/raultov/media-transcriber-core", rev = "e0b8ef9ee932f42b7f2ffb1e7e914bb61a271331" }
 
 # The profile that 'dist' builds the release binaries with. Inside the
 # media-transcriber/ development workspace the workspace's own copy applies.
