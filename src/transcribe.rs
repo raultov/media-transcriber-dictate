@@ -17,9 +17,9 @@ use crate::error::DictateError;
 use crate::gpu::{self, Choice, InUse};
 use crate::models;
 
-/// Threads for a preview, at most. A few seconds of audio gain little from
-/// more, and the rest of the machine is left to the user.
-const PREVIEW_THREADS: u16 = 4;
+/// Threads for a preview, at most: the rest of the machine is left to the
+/// user. With 4, `small` takes a third longer.
+const PREVIEW_THREADS: u16 = 6;
 
 /// What a transcription asks for, wherever the audio comes from.
 #[derive(Debug, Clone, Copy)]

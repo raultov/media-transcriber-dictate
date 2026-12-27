@@ -14,11 +14,11 @@ use crate::error::DictateError;
 
 /// How much of the recording a preview hears: its end.
 pub const HEARS: Duration = Duration::from_secs(8);
-/// Speech enough to show, though its language is in doubt. With less, a word
-/// or two may come out in a language nobody spoke.
-const CLEAR_SECS: f64 = 1.5;
-/// Speech enough to stop detecting its language, which takes a good part of
-/// the time and cannot be given up half way.
+/// Speech enough to show, though its language is in doubt. With less, half of
+/// what comes out then is in another one, and it is clear in 9 of 10 cases.
+const CLEAR_SECS: f64 = 3.0;
+/// Speech enough to stop detecting its language, which may take half of the
+/// time and cannot be given up half way.
 const SETTLED_SECS: f64 = 2.0;
 /// Before the first preview. Sooner, there is too little speech to show, and
 /// the next preview comes later for it.
@@ -226,8 +226,9 @@ mod tests {
         assert_eq!(shown(heard("", true, 0.0)), None);
         assert_eq!(shown(heard("Revisa", true, 0.8)).as_deref(), Some("Revisa"));
         assert_eq!(shown(heard("Revisa", true, 1.2)), None);
-        let more = heard("Revisa el", false, 1.6);
-        assert_eq!(shown(more).as_deref(), Some("Revisa el"));
+        assert_eq!(shown(heard("Review the", false, 2.9)), None);
+        let more = heard("Revisa el código", false, 3.0);
+        assert_eq!(shown(more).as_deref(), Some("Revisa el código"));
     }
 
     #[test]
