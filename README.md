@@ -321,6 +321,9 @@ CPU. The wait after a sentence of 6 s:
 | `base` | 0.6 s | 0.14 s |
 | `large-v3-turbo-q5_0` | 10 s | 0.35 s |
 
+Checked so far with that GeForce on Ubuntu. On Windows and Apple Silicon it has
+only run on GitHub's virtual machines, where the CPU was chosen.
+
 A GPU can also be slower, such as a small one that draws the desktop at the same
 time, and some drivers fail. So each model is tried on it once, in a process
 of its own, before any dictation uses it. `models download` does it, and so does
