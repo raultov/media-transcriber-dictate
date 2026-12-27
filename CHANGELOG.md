@@ -4,6 +4,39 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `media-dictate languages es en ru` names the languages you dictate in, by code
+  or by name, and saves them in the settings; without arguments it shows them,
+  and `any` goes back to detecting every language.
+
+### Changed
+
+- **The first language in the settings is your mother tongue**, and a dictation
+  in another one is no longer taken for it because of your accent. In 624 pieces
+  of English read by 15 people with six mother tongues, right after their own
+  language, `base` and `small` were wrong in 10 %, and now in 1 %. If yours is
+  not the first one in `language = "…"`, move it there.
+- In under a second of speech, such as "yes" or "go on", a dictation goes on in
+  the language of the one before unless it hears another one very clearly:
+  `base` was wrong in 17 % of 0.6 s pieces, and now in 9 %.
+- A dictation whose language is in doubt does not show its words until there
+  are 3 s of speech, instead of 1.5: half of them were in another language.
+
+### Fixed
+
+- **`small` shows the words while they are said also on an average CPU.** Each
+  look at them encoded the audio three times, two of them to detect the
+  language. It took 1.5 to 2.4 s on 8 cores of a Ryzen 9 7950X, and the words
+  turn themselves off where it takes over 1.5. Now it takes 0.3 to 0.7 s.
+- **The text is there in half the time when its language is detected**, for the
+  same reason: on that computer without the GPU, 0.3 s with `base` instead of
+  0.6, 0.8 s with `small` instead of 1.9, and 5 s with `large-v3-turbo-q5_0`
+  instead of 9.5. Built with Cargo, the last one takes as long as before, and
+  the others gain half of it.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

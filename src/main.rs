@@ -10,6 +10,7 @@ mod error;
 mod gpu;
 mod install;
 mod keys;
+mod languages;
 mod models;
 mod record;
 mod serve;

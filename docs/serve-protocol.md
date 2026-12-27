@@ -91,10 +91,14 @@ A dictation:
   goes on.
 - **The language** is what `language` says, in the `start` or else in the
   settings: one code, `auto`, or several codes separated by commas to detect
-  it among them. While it detects, the server leans towards the language of
+  it among them. Since 0.5.0 the first of them is the user's mother tongue,
+  which an accent sounds like, and the others get the benefit of the doubt.
+  While it detects, the server leans towards the language of
   the last dictation that left no doubt, which settles the short ones; one
   that has just started, towards `previous_language`. The `final` says the
   language of the text, or `null` if there was no speech to detect it in.
+  `media-dictate languages --output json` reads the ones in the settings, and
+  changes them.
 - **The text is text.** A client inserts it as it is and never runs it,
   whatever it starts with.
 - **If the server exits,** the client treats the dictation in progress as

@@ -123,6 +123,79 @@ pub fn path() -> Option<PathBuf> {
         .map(|dir| dir.join("media-transcriber-dictate").join("config.toml"))
 }
 
+/// Writes the `language` setting in the user's file, which is created if there
+/// is none, and leaves the rest of it as it is. Returns where that is.
+pub fn save_language(loaded: &Loaded, language: &str) -> Result<PathBuf, DictateError> {
+    let Some(path) = loaded.path.clone() else {
+        let reason = "There is no home directory to keep the settings in".to_string();
+        return Err(DictateError::InvalidInput(reason));
+    };
+    let old = match std::fs::read_to_string(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        read => read.map_err(|e| invalid(&path, &e.to_string()))?,
+    };
+    let new = with_language(&old, language);
+    if parse(&new)
+        .ok()
+        .and_then(|config| config.language)
+        .as_deref()
+        != Some(language)
+    {
+        let reason = format!("write language = \"{language}\" there by hand");
+        return Err(invalid(&path, &reason));
+    }
+    let failed = |e: std::io::Error| {
+        DictateError::InvalidInput(format!("Cannot write {}: {e}", path.display()))
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(failed)?;
+    }
+    // In place, so a link to a file kept elsewhere goes on being one.
+    std::fs::write(&path, new).map_err(failed)?;
+    Ok(path)
+}
+
+/// `text`, a settings file, with `language` in it, in the line that has it
+/// already or in a new one.
+fn with_language(text: &str, language: &str) -> String {
+    let setting = format!("language = \"{language}\"");
+    let mut new = String::with_capacity(text.len() + setting.len() + 2);
+    let mut written = false;
+    for line in text.split_inclusive('\n') {
+        match value_of(line, "language") {
+            Some(value) if !written => {
+                written = true;
+                new.push_str(&setting);
+                new.push_str(after_string(value));
+            }
+            _ => new.push_str(line),
+        }
+    }
+    if !written {
+        if !new.is_empty() && !new.ends_with('\n') {
+            new.push('\n');
+        }
+        new.push_str(&setting);
+        new.push('\n');
+    }
+    new
+}
+
+/// What follows `key =` in `line`, if that is what the line sets.
+fn value_of<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let rest = line.trim_start().strip_prefix(key)?;
+    Some(rest.trim_start().strip_prefix('=')?.trim_start())
+}
+
+/// What follows the string `value` starts with: a comment, and the end of the
+/// line. Only the latter if there is no string.
+fn after_string(value: &str) -> &str {
+    let quote = value.chars().next().filter(|c| ['"', '\''].contains(c));
+    let end = quote.and_then(|quote| value[1..].find(quote));
+    let end = end.map_or(value.trim_end().len(), |end| end + 2);
+    &value[end..]
+}
+
 /// The user's settings; the defaults when there is no file.
 pub fn load() -> Result<Loaded, DictateError> {
     load_from(path())
@@ -345,6 +418,61 @@ mod tests {
             err.to_string().contains(&path.display().to_string()),
             "{err}"
         );
+    }
+
+    #[test]
+    fn test_the_language_is_written_and_the_rest_of_the_file_stays() {
+        for (old, new) in [
+            ("", "language = \"es,en\"\n"),
+            ("vad = false", "vad = false\nlanguage = \"es,en\"\n"),
+            (
+                "# Mine\nlanguage = \"auto\"   # any\nmodel = \"small\"\n",
+                "# Mine\nlanguage = \"es,en\"   # any\nmodel = \"small\"\n",
+            ),
+            (
+                "language='es'\r\nvad = true\r\n",
+                "language = \"es,en\"\r\nvad = true\r\n",
+            ),
+            (
+                "# language = \"ru\"\nprompt = \"language = x\"\n",
+                "# language = \"ru\"\nprompt = \"language = x\"\nlanguage = \"es,en\"\n",
+            ),
+        ] {
+            assert_eq!(with_language(old, "es,en"), new, "{old:?}");
+            assert_eq!(
+                parse(new).unwrap().language.as_deref(),
+                Some("es,en"),
+                "{old:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_saving_the_language_creates_the_file_and_its_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("media-transcriber-dictate/config.toml");
+        let missing = load_from(Some(path.clone())).unwrap();
+        assert_eq!(save_language(&missing, "es,en").unwrap(), path);
+        let saved = load_from(Some(path.clone())).unwrap();
+        assert_eq!(saved.config.language.as_deref(), Some("es,en"));
+        save_language(&saved, "auto").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "language = \"auto\"\n"
+        );
+    }
+
+    #[test]
+    fn test_a_file_it_cannot_change_well_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let text = "\"language\" = \"es\"\n";
+        std::fs::write(&path, text).unwrap();
+        let loaded = load_from(Some(path.clone())).unwrap();
+        let err = save_language(&loaded, "es,en").unwrap_err();
+        assert!(err.to_string().contains("by hand"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        assert!(save_language(&Loaded::default(), "es").is_err());
     }
 
     #[test]

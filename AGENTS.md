@@ -22,7 +22,8 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
   directories or an explicit path. Never write to media-transcriber-mcp's
   cache: it is only read.
 - **Only the user's settings file.** Never read settings from the working
-  directory or a project.
+  directory or a project. Only `languages` writes it, when the user names them,
+  and nothing but its `language` line.
 - **No dictation uses an untried GPU.** Drivers crash, hang or are slower
   than the CPU, so only `warm-up --trial`, a process of its own, uses one
   for the first time (`src/gpu.rs`). Whatever uses the GPU in a dictation

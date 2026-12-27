@@ -8,7 +8,7 @@ the same Whisper engine as
 [media-transcriber-mcp](https://github.com/raultov/media-transcriber-mcp).
 
 > **Status: early.** Checked on Ubuntu 26.04 with OpenCode 2.6.7, and by hand
-> on a MacBook Air M1 and on Windows with a Ryzen 7 5700U. OpenCode comes
+> on a MacBook Air M1, and on Windows and Ubuntu with a Ryzen 7. OpenCode comes
 > first; Claude Code follows with the same binary.
 
 ## Why
@@ -42,13 +42,16 @@ npx @raultov/opencode-media-dictate
 It installs `media-dictate` if it is missing (with Homebrew, trusting the
 formula first on Homebrew 7, else npm; on Windows, with its PowerShell
 installer),
-downloads the `base` Whisper model if no model is installed, and adds the
+downloads the `base` Whisper model if no model is installed, asks which
+languages you dictate in, and adds the
 plugin to OpenCode with `opencode plugin add`. It shows and asks before each
 step; `--yes` skips the questions, and `npx @raultov/opencode-media-dictate
 remove` takes the plugin out again. Then hold Space in OpenCode to dictate.
 
-**If you dictate in more than one language, [name them](#languages)**, on any
-system: short dictations then come out in the right one more often.
+**If you dictate in more than one language, or in one that is not your mother
+tongue, [name them](#languages)**, whichever way you install it. Otherwise 1 in
+10 dictations may come out in another one when you change, and more in some
+languages.
 
 ### One-prompt install (any AI agent)
 
@@ -65,7 +68,7 @@ Install media-dictate, local dictation for terminal coding agents, on this machi
    Verify with: media-dictate --version (add the install directory to PATH if it is not found).
 2. Run media-dictate doctor. If it says the model is missing, run: media-dictate models download base
 3. If OpenCode is installed, run: opencode plugin add @raultov/opencode-media-dictate
-4. Ask me which languages I dictate in. If there are several, set them in ~/.config/media-transcriber-dictate/config.toml (on Windows, %USERPROFILE%\.config\media-transcriber-dictate\config.toml), keeping what the file already has, with a line such as: language = "es,en,ru"
+4. Ask me which languages I dictate in and which one is my mother tongue, and run media-dictate languages with their codes, my mother tongue first, such as: media-dictate languages es en ru
 5. Report what you installed, and tell me to hold Space in OpenCode to dictate.
 ```
 
@@ -175,6 +178,7 @@ cargo install --path . --locked
 ```bash
 media-dictate doctor                  # is this machine ready to dictate?
 media-dictate models download base    # unless media-transcriber-mcp has it already
+media-dictate languages es en ru      # those you dictate in, your mother tongue first
 media-dictate record                  # speak; Enter stops, Esc cancels
 ```
 
@@ -195,7 +199,7 @@ plugin is not configured.
 
 ```bash
 media-dictate record                          # language detected, model `base`
-media-dictate record -l es,en,ru              # detected among these three
+media-dictate record -l es,en,ru              # detected among these three, the first your mother tongue
 media-dictate record -l en -m small --output json
 media-dictate record -d "USB Microphone" --seconds 10
 media-dictate devices list                    # `*` marks the system's default input
@@ -222,57 +226,56 @@ without reporting it, so the recording goes on from there.
 
 ## Languages
 
-By default the language is detected in each recording. If you switch between
-a few, name them in the settings file, and no other is considered:
+By default the language is detected in each recording, among the 100 or so that
+Whisper knows. If you dictate in a few, name them once, **your mother tongue
+first**, and no other is considered:
+
+```bash
+media-dictate languages es en ru     # by code, or by name: spanish english russian
+media-dictate languages              # those there are now
+media-dictate languages any          # back to any language
+```
+
+It counts from the next dictation on, in every program. In OpenCode,
+`/voice languages` does the same.
+
+Your mother tongue goes first because your accent sounds like it. Whisper may
+take another language for it, above all in the first dictation after a change,
+and then it writes a translation. How often it takes one language for another:
+
+| You speak | `base`, any language | `base`, named | `small`, any language | `small`, named |
+|---|---|---|---|---|
+| Another language, after your own | 11 % | 1 % | 11 % | 1 % |
+| Your own, after another | 6 % | 4 % | 4 % | 2 % |
+| The same as the time before | 2 % | 1 % | 1 % | 1 % |
+
+They are 1 817 pieces of 2 s of speech or more: 15 people whose mother tongue is
+Spanish, Arabic, Hindi, Korean, Chinese or Vietnamese reading English, and
+speakers of those languages. In pieces of 1.5 s it is harder: with the languages
+named, up to 10 % with `base` and 7 % with `small`.
+
+A language that has others close to it gains the most. Without naming any,
+Russian with a Spanish accent was taken for Ukrainian, Bulgarian or Polish in 3
+of 10 dictations after another language, and once named, in 1 or 2 of 100. It
+was spoken by synthetic voices. `large-v3-turbo-q5_0` makes fewer of these
+mistakes, but it also gains from it.
+
+The command writes the `language` line of the [settings file](#settings), which
+it creates if there is none:
 
 ```toml
 language = "es,en,ru"
 ```
 
-| System | Settings file |
-|---|---|
-| Linux, macOS | `~/.config/media-transcriber-dictate/config.toml` |
-| Windows | `C:\Users\<you>\.config\media-transcriber-dictate\config.toml` |
+`serve`, which the OpenCode plugin uses, also leans towards the language of the
+last dictation that left no doubt. Each recording is written in one language:
+change it between recordings, not in the middle of one. English terms in a
+Spanish sentence are fine.
 
-The file is not there until you create it. On Linux and macOS:
-
-```bash
-mkdir -p ~/.config/media-transcriber-dictate
-echo 'language = "es,en,ru"' >> ~/.config/media-transcriber-dictate/config.toml
-```
-
-On Windows, in PowerShell:
-
-```powershell
-mkdir -Force "$HOME\.config\media-transcriber-dictate"
-Add-Content -Encoding ascii "$HOME\.config\media-transcriber-dictate\config.toml" 'language = "es,en,ru"'
-```
-
-If the file has a `language` line already, change that one instead. It counts
-from the next dictation on, and `media-dictate doctor` shows the file and the
-languages in use.
-
-In a second or two of speech a small model can take a language for another,
-and then it writes in that one. `serve`, which the OpenCode plugin uses, also
-leans towards the language of the last dictation that left no doubt, unless
-it clearly hears a different one. How often `base` gets the language right,
-over 360 recordings in Spanish, English and Russian (304 at 3 s):
-
-| Speech | `auto`, as in 0.1.0 | `es,en,ru` | `serve`, same language as before | `serve`, after changing it |
-|---|---|---|---|---|
-| 1 s | 89 % | 92 % | 97 % | 89 % |
-| 1.5 s | 94 % | 98 % | 99 % | 95 % |
-| 2 s | 98 % | 99 % | 99.7 % | 98 % |
-| 3 s | 99 % | 99.7 % | 99.7 % | 99.5 % |
-
-The recordings are from [FLEURS](https://huggingface.co/datasets/google/fleurs)
-and [MInDS-14](https://huggingface.co/datasets/PolyAI/minds14), both CC BY 4.0,
-cut to their first seconds of speech. The last two columns are with
-`es,en,ru`. `large-v3-turbo-q5_0` got all of 60 right from 1 s on, with
-`auto` too.
-
-Each recording is written in one language: change it between recordings, not
-in the middle of one. English terms in a Spanish sentence are fine.
+The recordings are from [L2-ARCTIC](https://psi.engr.tamu.edu/l2-arctic-corpus/)
+(CC BY-NC 4.0), [FLEURS](https://huggingface.co/datasets/google/fleurs) and
+[MInDS-14](https://huggingface.co/datasets/PolyAI/minds14) (CC BY 4.0). None is
+in this repository.
 
 ## Models
 
@@ -287,14 +290,16 @@ media-dictate models download small    # base, small, medium, large-v3-turbo-q5_
 
 | Model | Wait after you stop | Wrong words in Spanish | in English | in Russian |
 |---|---|---|---|---|
-| `base` | 0.7 s | 11 % | 9 % | 19 % |
-| `small` | 1.9 s | 7 % | 6 % | 9 % |
-| `large-v3-turbo-q5_0` | 12 s | 4 % | 4 % | 3 % |
+| `base` | 0.3 s | 11 % | 9 % | 19 % |
+| `small` | 0.8 s | 7 % | 6 % | 9 % |
+| `large-v3-turbo-q5_0` | 5 s | 4 % | 4 % | 3 % |
 
-The wait is the median of six recordings of 3 to 14 s on a Ryzen 9 7950X,
-without the [GPU](#gpu) and with `language = "es,en,ru"`. The mistakes are over 12 to 60
-sentences of [FLEURS](https://huggingface.co/datasets/google/fleurs) for each
-model and language. `medium` was not measured.
+The wait is the median of six recordings of 4 to 13 s on a Ryzen 9 7950X,
+without the [GPU](#gpu) and with `language = "es,en,ru"`. With 8 of its 16
+cores, the last one takes 8 s and the others about the same. The mistakes are
+over 12 to 60 sentences of
+[FLEURS](https://huggingface.co/datasets/google/fleurs) for each model and
+language. `medium` was not measured.
 
 Models are given by name or by path. Names are looked up in
 `~/.cache/media-transcriber-dictate/` and then, read-only, in
@@ -314,15 +319,13 @@ SHA-256 match. It never writes to media-transcriber-mcp's cache.
 The binaries transcribe on the GPU where it is faster than the CPU: with Vulkan
 on Linux and Windows (NVIDIA, AMD and Intel), and with Metal on Apple Silicon.
 The driver of the graphics card is all they need, and without one they use the
-CPU. The wait after a sentence of 6 s:
+CPU. The wait after you stop, with the same six recordings:
 
 | Model | Ryzen 9 7950X | GeForce RTX 4060 Ti |
 |---|---|---|
-| `base` | 0.6 s | 0.14 s |
-| `large-v3-turbo-q5_0` | 10 s | 0.35 s |
-
-Checked so far with that GeForce on Ubuntu. On Windows and Apple Silicon it has
-only run on GitHub's virtual machines, where the CPU was chosen.
+| `base` | 0.3 s | 0.2 s |
+| `small` | 0.8 s | 0.25 s |
+| `large-v3-turbo-q5_0` | 5 s | 0.3 s |
 
 A GPU can also be slower, such as a small one that draws the desktop at the same
 time, and some drivers fail. So each model is tried on it once, in a process
@@ -334,6 +337,16 @@ media-dictate warm-up                  # with the model in the settings
 media-dictate warm-up -m turbo         # with another one
 media-dictate warm-up --again          # after changing the driver, for instance
 ```
+
+It transcribes 11 s of speech on each and keeps the faster one. So far, with
+`base`:
+
+| Machine | GPU | CPU | Used |
+|---|---|---|---|
+| Ryzen 9 7950X, GeForce RTX 4060 Ti, Ubuntu | 0.09 s | 0.33 s | GPU |
+| Ryzen 7, integrated Radeon 680M, Ubuntu | 0.24 s | 0.40 s | GPU |
+| The same one, Windows | 0.63 s | 0.48 s | CPU |
+| MacBook Air M1 | 0.31 s | 0.32 s | GPU |
 
 It also warms the GPU up: the first time, the driver takes 5 to 10 s to compile
 what it needs, which the first dictation would wait for. After that, nothing
@@ -355,7 +368,7 @@ sets takes its default. No other settings file is read, so a repository
 cannot change how you dictate.
 
 ```toml
-language = "es,en,ru"          # or "es", or "auto"
+language = "es,en,ru"          # your mother tongue first; or "es", or "auto"
 model = "small"                # or an absolute path to a GGML file
 device = "USB Microphone"      # name or id from `devices list`
 max_seconds = 120

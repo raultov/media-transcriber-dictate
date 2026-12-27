@@ -21,7 +21,7 @@ use crate::gpu::{self, Choice, Verdict};
 use crate::models::{self, Kind};
 use crate::record::{self, MAX_SECONDS, Recording, Stop, capture_warnings};
 use crate::transcribe::{self, Outcome, Prepared};
-use crate::{doctor, draft, install, serve};
+use crate::{doctor, draft, install, languages, serve};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -55,6 +55,9 @@ pub enum Command {
         #[command(subcommand)]
         command: ModelsCommand,
     },
+    /// The languages you dictate in. Naming them, your mother tongue first,
+    /// keeps one from being taken for another. Without arguments, shows them
+    Languages(LanguagesArgs),
     /// Check that this machine is ready to dictate
     Doctor(DoctorArgs),
     /// Try the GPU with a model, once: it is used from then on if it is faster
@@ -112,6 +115,17 @@ pub enum ModelsCommand {
         /// base, small, medium, large-v3-turbo-q5_0, or vad for Silero VAD
         name: String,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct LanguagesArgs {
+    /// Their codes or their names in English, such as `es en ru`, to save them
+    /// in the settings; or `any`, to detect every language Whisper knows
+    #[arg(value_delimiter = ',')]
+    pub languages: Vec<String>,
+    /// What to write to stdout
+    #[arg(long, value_enum, default_value_t = Output::Text)]
+    pub output: Output,
 }
 
 #[derive(Args, Debug)]
@@ -242,6 +256,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Models {
             command: ModelsCommand::Download { name },
         } => models_download(&name),
+        Command::Languages(args) => languages_command(&args),
         Command::Doctor(args) => doctor_command(&args),
         Command::WarmUp(args) => warm_up_command(&args),
         Command::Transcribe(args) => transcribe_command(&args),
@@ -307,6 +322,25 @@ fn doctor_command(args: &DoctorArgs) -> Result<Exit, DictateError> {
         Output::Json => write_json(&mut out, &report)?,
     }
     Ok(doctor::exit(&report))
+}
+
+fn languages_command(args: &LanguagesArgs) -> Result<Exit, DictateError> {
+    let loaded = config::load()?;
+    let setting = if args.languages.is_empty() {
+        loaded.config.resolve(&Overrides::default()).language
+    } else {
+        let setting = languages::setting(&args.languages)?;
+        let path = config::save_language(&loaded, &setting)?;
+        eprintln!("Saved in {}", path.display());
+        setting
+    };
+    let report = languages::Report::new(&setting, loaded.path);
+    let mut out = std::io::stdout().lock();
+    match args.output {
+        Output::Text => languages::write_text(&mut out, &report)?,
+        Output::Json => write_json(&mut out, &report)?,
+    }
+    Ok(Exit::Success)
 }
 
 fn warm_up_command(args: &WarmUpArgs) -> Result<Exit, DictateError> {
@@ -587,7 +621,14 @@ mod tests {
 
     #[test]
     fn test_the_public_commands_are_listed() {
-        for command in ["record", "devices", "models", "doctor", "warm-up"] {
+        for command in [
+            "record",
+            "devices",
+            "models",
+            "languages",
+            "doctor",
+            "warm-up",
+        ] {
             assert!(listed(command), "{command}");
         }
         for hidden in ["transcribe", "insert", "serve"] {
@@ -615,6 +656,20 @@ mod tests {
             Command::Models { command: ModelsCommand::Download { ref name } } if name == "small"
         ));
         assert!(Cli::try_parse_from(["media-dictate", "models", "download"]).is_err());
+    }
+
+    #[test]
+    fn test_languages_go_together_or_apart() {
+        let parse = |args: &[&str]| {
+            let args = [&["media-dictate", "languages"], args].concat();
+            match Cli::try_parse_from(args).unwrap().command {
+                Command::Languages(args) => args.languages,
+                other => panic!("expected the languages command, not {other:?}"),
+            }
+        };
+        assert!(parse(&[]).is_empty());
+        assert_eq!(parse(&["es", "en", "ru"]), ["es", "en", "ru"]);
+        assert_eq!(parse(&["es,en,ru"]), ["es", "en", "ru"]);
     }
 
     #[test]

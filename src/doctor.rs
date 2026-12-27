@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::audio::capture::{Limits, Source};
 use crate::audio::mic::{self, Microphone};
-use crate::config::{Loaded, Settings};
+use crate::config::{DEFAULT_LANGUAGE, Loaded, Settings};
 use crate::error::Exit;
 use crate::gpu;
 use crate::keys::Keys;
@@ -203,7 +203,12 @@ pub fn write_text(out: &mut impl Write, report: &Report) -> std::io::Result<()> 
         },
     );
     writeln!(out, "settings  {config}")?;
-    writeln!(out, "language  {}", report.language)?;
+    let hint = if report.language == DEFAULT_LANGUAGE {
+        ": any. If you dictate in a few, name them: `media-dictate languages es en`"
+    } else {
+        ""
+    };
+    writeln!(out, "language  {}{hint}", report.language)?;
     write_item(out, "model", &report.model)?;
     write_item(out, "vad", &report.vad)?;
     write_item(out, "input", &report.input)?;
@@ -288,6 +293,14 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("mic test  not run"), "{text}");
+    }
+
+    #[test]
+    fn test_the_text_report_says_how_to_name_the_languages() {
+        let mut report = report();
+        assert!(text(&report).contains("language  auto: any. "));
+        report.language = "es,en".into();
+        assert!(text(&report).contains("language  es,en\n"));
     }
 
     #[test]
