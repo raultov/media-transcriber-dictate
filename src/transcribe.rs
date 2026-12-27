@@ -83,7 +83,8 @@ fn recording_options(request: &Request<'_>) -> Result<DecodeOptions, DictateErro
 }
 
 /// The language setting: one code, `auto`, or the codes of the languages the
-/// user switches between, separated by commas, to detect it among them.
+/// user switches between, separated by commas, to detect it among them. The
+/// first one is their mother tongue.
 fn spoken_language(tag: &str) -> Result<Language, DictateError> {
     if !tag.contains(',') {
         let language = Language::parse(Some(tag))?;
@@ -98,7 +99,7 @@ fn spoken_language(tag: &str) -> Result<Language, DictateError> {
             "Invalid language '{tag}': 'auto' goes on its own, or list only the languages to detect"
         )));
     }
-    Ok(Language::detect(&codes)?)
+    Ok(Language::detect(&codes)?.with_mother_tongue(codes[0])?)
 }
 
 /// Transcribes a 16 kHz mono 16-bit WAV file.
@@ -423,10 +424,9 @@ mod tests {
     #[test]
     fn test_several_languages_are_detected_among() {
         let options = decode_options(&request("es, EN ,ru")).unwrap();
-        assert_eq!(
-            options.language,
-            Language::detect(&["es", "en", "ru"]).unwrap()
-        );
+        let several = Language::detect(&["es", "en", "ru"]).unwrap();
+        assert_ne!(options.language, several);
+        assert_eq!(options.language, several.with_mother_tongue("es").unwrap());
         let options = decode_options(&request("AUTO")).unwrap();
         assert_eq!(options.language, Language::detect::<&str>(&[]).unwrap());
         // Repeating one code asks for that language.
@@ -449,7 +449,7 @@ mod tests {
             decode_on: Choice::Cpu,
             warnings: Vec::new(),
         };
-        let detect = Language::detect(&["es", "en"]).unwrap();
+        let detect = spoken_language("es,en").unwrap();
         let options = |language, heard| prepared.preview_options(language, heard).unwrap();
         assert_eq!(options(None, None).language, detect);
         assert_eq!(options(None, None).threads, PREVIEW_THREADS);
