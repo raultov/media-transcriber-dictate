@@ -16,6 +16,7 @@ import { Show, createEffect, createSignal } from "solid-js"
 import { findBinary } from "./binary.js"
 import { type Editor, eraseSpaces, insertDictation } from "./draft"
 import { PLUGIN_ID } from "./id"
+import { type Languages, languages, namesOf, separate } from "./languages"
 import { lastWords } from "./live"
 import { type Model, downloadModel, findModel, listModels, showsLiveWords, sizeLabel, traits, warmUp } from "./models"
 import { type DictationEvent, DictationServer } from "./server"
@@ -148,6 +149,12 @@ export default Plugin.define({
     let picked: string | undefined
     /** The language of the last dictation that left no doubt about it. */
     let previousLanguage: string | undefined
+    // Every language heard without a doubt, to suggest naming them once.
+    const [spoken, setSpoken] = context.storage.store<{ codes: string[]; told: boolean }>("spoken", {
+      initial: { codes: [], told: false },
+    })
+    /** Whether this OpenCode has seen to that. */
+    let suggested = false
     const key = dictationKey(options.key) ?? "space"
     const name = keyName(key)
     const talk = new DictationKey(key)
@@ -164,8 +171,11 @@ export default Plugin.define({
     /** The prompt the dictation started from. */
     let target: (Editor & { readonly isDestroyed: boolean }) | null = null
 
-    const toast = (message: string, variant: "info" | "success" | "error" = "info") =>
-      context.ui.toast.show({ title: "Dictation", message, variant, duration: variant === "error" ? 6000 : 3000 })
+    const toast = (
+      message: string,
+      variant: "info" | "success" | "error" = "info",
+      duration = variant === "error" ? 6000 : 3000,
+    ) => context.ui.toast.show({ title: "Dictation", message, variant, duration })
 
     const stopTicker = () => {
       if (ticker !== undefined) clearInterval(ticker)
@@ -219,6 +229,29 @@ export default Plugin.define({
       toast(language ? `Text inserted · ${languageName(language)}` : "Text inserted", "success")
     }
 
+    /**
+     * Tells whoever dictates in several languages, once, that naming them
+     * makes the first dictation in each one better.
+     */
+    const suggestLanguages = async (codes: readonly string[]) => {
+      suggested = true
+      // Rejected by a media-dictate before 0.5.0, where there is no such thing.
+      const { chosen, known } = await languages(options.binary)
+      await setSpoken((draft) => void (draft.told = true))
+      if (chosen.length > 0) return
+      const names = namesOf(codes, known)
+      toast(`You dictate in ${names}: name them with /voice languages and they will be told apart better`, "info", 10_000)
+    }
+
+    /** A dictation was in this language, without a doubt. */
+    const onLanguage = (code: string) => {
+      previousLanguage = code
+      if (spoken.told || suggested || options.language !== undefined) return
+      const codes = [...new Set([...spoken.codes, code])]
+      if (codes.length > spoken.codes.length) setSpoken((draft) => void (draft.codes = codes)).catch(() => {})
+      if (codes.length > 1) suggestLanguages(codes).catch(() => {})
+    }
+
     const onEvent = (event: DictationEvent) => {
       if (event.id !== current) return
       switch (event.type) {
@@ -239,8 +272,8 @@ export default Plugin.define({
         case "final": {
           const next = queued
           finish()
-          if (event.languageCertain) previousLanguage = event.language
           deliver(event.text, event.language, event.warnings)
+          if (event.languageCertain && event.language) onLanguage(event.language)
           if (next) startHeld()
           break
         }
@@ -490,19 +523,63 @@ export default Plugin.define({
     }
 
     /**
+     * Asks for the languages, one at a time and those in the settings first.
+     * Returns undefined if the user leaves.
+     */
+    const askLanguages = async ({ chosen, known }: Languages): Promise<readonly string[] | undefined> => {
+      const wanted: string[] = []
+      for (;;) {
+        const isFirst = wanted.length === 0
+        const answer = await ask({
+          title: isFirst ? "Your mother tongue, or the only language you dictate in" : "Another language you dictate in",
+          options: [
+            isFirst
+              ? { value: "any", title: "Any language", description: "detected among all, with more mistakes" }
+              : { value: "", title: "No more", description: `only ${namesOf(wanted, known)}` },
+            ...known
+              .filter(({ code }) => !wanted.includes(code))
+              .map(({ code, name: title }) => ({ value: code, title, footer: code })),
+          ],
+          current: chosen.find((code) => !wanted.includes(code)) ?? (isFirst ? "any" : ""),
+        })
+        if (answer === undefined) return undefined
+        if (answer === "") return wanted
+        wanted.push(answer)
+        if (answer === "any") return wanted
+      }
+    }
+
+    /** `/voice languages`, with them, the mother tongue first, with `any`, or with nothing to be asked. */
+    const chooseLanguages = async (asked = "") => {
+      if (options.language !== undefined) {
+        toast(`The "language" option of the plugin says ${options.language}: change it there`, "error")
+        return
+      }
+      try {
+        const wanted = asked === "" ? await askLanguages(await languages(options.binary)) : separate(asked)
+        if (!wanted) return
+        const { chosen, known } = await languages(options.binary, wanted)
+        toast(`Languages: ${chosen.length > 0 ? namesOf(chosen, known) : "any"}`, "success")
+      } catch (error) {
+        toast(startFailure(options.binary, error), "error")
+      }
+    }
+
+    /**
      * `/voice hold`, `tap` or `off`; alone, or from the palette, it asks.
-     * `/voice model` is about the model instead.
+     * `/voice model` and `/voice languages` are about those instead.
      */
     const chooseVoiceMode = async (input = "") => {
       const asked = input.trim().toLowerCase()
       const [first, ...rest] = asked.split(/\s+/)
       if (first === "model") return chooseModel(rest.join(" "))
+      if (first === "languages" || first === "language") return chooseLanguages(rest.join(" "))
       if (isVoiceMode(asked)) {
         setVoiceMode(asked)
         return
       }
       if (asked !== "") {
-        toast(`/voice ${asked} does not exist: use hold, tap, off or model`, "error")
+        toast(`/voice ${asked} does not exist: use hold, tap, off, model or languages`, "error")
         return
       }
       const mode = await ask<VoiceMode>({
@@ -539,6 +616,13 @@ export default Plugin.define({
           group: "Dictation",
           palette: true,
           run: () => chooseModel(),
+        },
+        {
+          id: "media-dictate.languages",
+          title: "Dictation languages",
+          group: "Dictation",
+          palette: true,
+          run: () => chooseLanguages(),
         },
       ],
     }))

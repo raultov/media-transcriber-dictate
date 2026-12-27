@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [Unreleased]
+
+### Added
+
+- `/voice languages`, or **Dictation languages** in the palette, names the
+  languages you dictate in, your mother tongue first, so one is not taken for
+  another. The first dictation after changing the language gains the most. It
+  needs `media-dictate` 0.5.0, which keeps them in its settings.
+- The plugin suggests it, once, when you have dictated in two languages and named
+  none.
+- `npx @raultov/opencode-media-dictate` asks for them.
+
 ## [0.6.0] - 2026-12-27
 
 ### Added

@@ -1,7 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import {
   downloadModel,
@@ -13,6 +11,7 @@ import {
   traits,
   warmUp,
 } from "../src/models.ts"
+import { withBinary } from "./binary.ts"
 
 const row = (name: string, state: string, kind = "whisper", gpu: boolean | null = null) => ({
   name,
@@ -91,18 +90,6 @@ test("sizeLabel", () => {
 })
 
 describe("running media-dictate", { skip: process.platform === "win32" }, () => {
-  /** A `media-dictate` that is this shell script. */
-  const withBinary = async (script: string, use: (binary: string) => Promise<void>) => {
-    const dir = mkdtempSync(join(tmpdir(), "models-"))
-    try {
-      const binary = join(dir, "media-dictate")
-      writeFileSync(binary, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
-      await use(binary)
-    } finally {
-      rmSync(dir, { recursive: true })
-    }
-  }
-
   test("lists its models", () =>
     withBinary(`if [ "$3" = --output ]; then echo '${JSON_LIST}'; else echo '${TEXT_LIST}'; fi`, async (binary) => {
       const models = await listModels(binary)

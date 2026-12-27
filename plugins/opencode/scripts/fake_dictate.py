@@ -2,12 +2,14 @@
 """A stand-in for media-dictate in the plugin checks.
 
 `serve` speaks protocol version 1 with canned answers, `models` lists some
-models and pretends to download the others, and `warm-up` only takes note.
+models and pretends to download the others, `languages` remembers those it is
+told, and `warm-up` only takes note.
 
 FAKE_DICTATE holds a JSON object with the behaviour, all keys optional:
 
     text         the final text (default "Prueba de dictado")
-    language     the final's language (default none)
+    language     the final's language (default none), or a list with that of
+                 each dictation, the last one for all that follow
     certain      whether that is beyond doubt (default true)
     old          answer as media-dictate 0.3.0, which leaves it to the client
                  whether to ask for live words
@@ -26,8 +28,8 @@ FAKE_DICTATE holds a JSON object with the behaviour, all keys optional:
                  events between the known ones
     download     {"delay", "error"}: the seconds a model takes to download, and
                  what goes wrong
-    log          a file that gets one line per server, request, download and
-                 warm-up
+    log          a file that gets one line per server, request, download,
+                 change of languages and warm-up
 """
 
 import json
@@ -39,6 +41,7 @@ import time
 TEXT = "Prueba de dictado"
 MODELS = {"base": 147951465, "small": 487601967, "medium": 1533763059, "large-v3-turbo-q5_0": 574041195}
 INSTALLED = {"base", "large-v3-turbo-q5_0"}
+LANGUAGES = {"en": "English", "es": "Spanish", "ru": "Russian", "fr": "French", "no": "Norwegian"}
 
 
 class Fake:
@@ -48,6 +51,7 @@ class Fake:
         self.recording: str | None = None
         self.preview = False
         self.pending: set[str] = set()
+        self.finals = 0
 
     def log(self, line: str) -> None:
         if path := self.config.get("log"):
@@ -126,7 +130,7 @@ class Fake:
             type="final",
             id=id,
             text=self.config.get("text", TEXT),
-            language=self.config.get("language"),
+            language=self.language(),
             language_certain=self.config.get("certain", True),
             audio_secs=2.0,
             model="ggml-fake.bin",
@@ -135,6 +139,13 @@ class Fake:
             warnings=self.config.get("warnings", []),
             timings={"load_secs": 0, "transcribe_secs": 0},
         )
+
+    def language(self) -> str | None:
+        spoken = self.config.get("language")
+        if not isinstance(spoken, list):
+            return spoken
+        self.finals += 1
+        return spoken[min(self.finals, len(spoken)) - 1]
 
     def cancel(self, id: str) -> None:
         if self.recording == id:
@@ -167,16 +178,16 @@ class Fake:
                 self.cancel(id)
         self.log("eof")
 
-
-    def downloaded(self) -> set[str]:
+    def noted(self, what: str) -> list[str]:
+        """What the log says after `what`, line by line."""
         path = self.config.get("log")
         if not path or not os.path.exists(path):
-            return set()
+            return []
         with open(path) as log:
-            return {line.split()[1] for line in log if line.startswith("downloaded ")}
+            return [line.strip().removeprefix(f"{what} ") for line in log if line.startswith(f"{what} ")]
 
     def list_models(self, as_json: bool) -> None:
-        there = INSTALLED | self.downloaded()
+        there = INSTALLED.union(self.noted("downloaded"))
         rows = [
             {
                 "name": name,
@@ -202,6 +213,19 @@ class Fake:
             sys.exit(f"error: {error}")
         self.log(f"downloaded {name}")
 
+    def languages(self, wanted: list[str]) -> None:
+        if self.config.get("old"):
+            print("error: unrecognized subcommand 'languages'", file=sys.stderr)
+            sys.exit(2)
+        if unknown := [code for code in wanted if code not in LANGUAGES and wanted != ["any"]]:
+            print(f"error: Unknown language '{unknown[0]}'", file=sys.stderr)
+            sys.exit(4)
+        if wanted:
+            self.log(f"languages {' '.join(wanted)}")
+        chosen = (self.noted("languages") or ["any"])[-1].split()
+        known = [{"code": code, "name": name} for code, name in LANGUAGES.items()]
+        print(json.dumps({"languages": [] if chosen == ["any"] else chosen, "config": None, "known": known}))
+
 
 def main() -> None:
     fake = Fake(json.loads(os.environ.get("FAKE_DICTATE", "{}")))
@@ -212,6 +236,8 @@ def main() -> None:
             fake.list_models(rest != [])
         case ["models", "download", name]:
             fake.download(name)
+        case ["languages", "--output", "json", "--", *wanted]:
+            fake.languages(wanted)
         case ["warm-up", *rest] if rest == [] or rest[0] == "--model":
             fake.log(" ".join(["warm-up", *rest[1:]]))
         case unexpected:

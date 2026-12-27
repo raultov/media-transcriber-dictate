@@ -15,7 +15,8 @@ npx @raultov/opencode-media-dictate
 
 That installs `media-dictate` if it is missing (with Homebrew, else npm; on
 Windows, with its PowerShell installer),
-downloads the `base` Whisper model if no model is installed, and adds this
+downloads the `base` Whisper model if no model is installed, asks which
+[languages](#languages) you dictate in, and adds this
 plugin to OpenCode. It shows and asks before each step; `--yes` skips the
 questions. `npx @raultov/opencode-media-dictate remove` takes the plugin out
 again.
@@ -30,11 +31,13 @@ By hand:
    PATH, and the plugin needs it.
 2. Run `media-dictate doctor`, and `media-dictate models download base` if it
    says the model is missing.
-3. `opencode plugin add @raultov/opencode-media-dictate`.
+3. `media-dictate languages es en ru`, with those you dictate in, your mother
+   tongue first.
+4. `opencode plugin add @raultov/opencode-media-dictate`.
 
 The plugin looks for `media-dictate` on PATH, then in `~/.cargo/bin` and
 Homebrew's directories. Pin a version with
-`@raultov/opencode-media-dictate@0.6.0`.
+`@raultov/opencode-media-dictate@0.7.0`.
 
 ### Update
 
@@ -102,7 +105,8 @@ short press still types a space.
 | `/voice off` | Only types spaces |
 | `/voice` | Asks which of them |
 
-`/voice model` chooses the [model](#the-model).
+`/voice model` chooses the [model](#the-model), and `/voice languages` the
+[languages](#languages) you dictate in.
 
 A held key is told by the system's key repeat, so recording starts about
 half a second after pressing it. The footer shows `◌ opening microphone…`
@@ -123,10 +127,9 @@ footer:
 
 They are a quick look, with more mistakes than the text you will get: when you
 stop, the whole recording is transcribed again and only that goes into the
-prompt. Without a [GPU](#the-gpu) they cost about one CPU core while you speak,
-and turn themselves off on a machine too slow for them. To never see them, put
-this in
-`~/.config/media-transcriber-dictate/config.toml`:
+prompt. Without a [GPU](#the-gpu) they cost one or two CPU cores while you
+speak, and turn themselves off on a machine too slow for them. To never see
+them, put this in `~/.config/media-transcriber-dictate/config.toml`:
 
 ```toml
 preview = false
@@ -175,18 +178,28 @@ or F11. Other keys are refused, because they would type while they are held.
 ### Languages
 
 The language is detected in each dictation, and the notice says which one it
-heard. If you switch between a few, name them once in
-`~/.config/media-transcriber-dictate/config.toml` (on Windows,
-`C:\Users\<you>\.config\media-transcriber-dictate\config.toml`), and no other
-will be considered:
+heard. If you dictate in a few, or in one that is not your mother tongue, name
+them once with `/voice languages`, or **Dictation languages** in the palette. It
+asks for your mother tongue first and then for the others, and no other will be
+considered:
 
-```toml
-language = "es,en,ru"
-```
+| Command | Languages |
+|---|---|
+| `/voice languages` | Asks for them, one at a time |
+| `/voice languages es en ru` | These, by code or by name in English, your mother tongue first |
+| `/voice languages any` | Any of those Whisper knows |
 
+Without them, the first dictation after changing the language often comes out
+in another one: your accent sounds like your mother tongue, and similar
+languages are taken for each other, such as Russian for Ukrainian. Named, it
+happens in 1 or 2 of 100.
 [Languages](https://github.com/raultov/media-transcriber-dictate#languages) in
-the main README has the commands to create the file on each system. The list
-needs `media-dictate` 0.2.0.
+the main README has the figures.
+
+They are kept in the settings of `media-dictate`, so they count in every program
+that uses it, from the next dictation on. The plugin suggests it once, when you
+have dictated in two languages and named none. It needs `media-dictate` 0.5.0;
+before that, add `language = "es,en,ru"` to its settings file by hand.
 
 The plugin starts `media-dictate serve` the first time you dictate, and the
 model stays loaded between dictations. After 10 minutes without one it ends,

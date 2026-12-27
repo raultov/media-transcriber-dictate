@@ -11,8 +11,12 @@ interface Machine {
   missing: { model?: boolean; vad?: boolean; input?: boolean }
   /** Whether OpenCode lists the plugin. */
   registered: boolean
-  /** The user's answer to every question; `undefined` when no one can answer. */
+  /** The user's answer to every yes-or-no question; `undefined` when no one can answer. */
   answer?: boolean
+  /** The languages in the settings; `undefined` for a media-dictate that has no such command. */
+  languages: string[] | undefined
+  /** What the user answers, in order, when asked for them. */
+  speaks: string[]
   /** `opencode plugin list` times out. */
   listHangs?: boolean
   /** Linux unless it says otherwise. */
@@ -28,6 +32,8 @@ function fake(machine: Partial<Machine> = {}) {
     installed: true,
     missing: {},
     registered: false,
+    languages: ["es", "en"],
+    speaks: [],
     ...machine,
   }
   const ran: string[] = []
@@ -40,9 +46,10 @@ function fake(machine: Partial<Machine> = {}) {
   })
   const deps = {
     out: (line: string) => lines.push(line),
-    confirm: async (question: string) => {
+    ask: async (question: string) => {
       asked.push(question)
-      return state.answer ?? false
+      if (question.includes("languages")) return state.speaks.shift() ?? ""
+      return state.answer ? "y" : ""
     },
     which: (name: string) => state.programs[name],
     platform: state.platform ?? "linux",
@@ -63,6 +70,11 @@ function fake(machine: Partial<Machine> = {}) {
         }
         return { code: state.missing.model ? 3 : 0, stdout: JSON.stringify(report) }
       }
+      if (args[0] === "languages") {
+        if (!state.languages || args.includes("klingon")) return { code: 2, stdout: "" }
+        if (args[1] !== "--output") state.languages = args.slice(1)
+        return { code: 0, stdout: JSON.stringify({ languages: state.languages }) }
+      }
       if (command.endsWith("plugin list")) {
         if (state.listHangs) throw new Error("spawnSync opencode ETIMEDOUT")
         return { code: 0, stdout: state.registered ? `x 0.1.0 ${PACKAGE}@0.1.0` : "" }
@@ -77,7 +89,7 @@ function fake(machine: Partial<Machine> = {}) {
 
 /** What changed the machine: not the lookups. */
 const changes = (ran: string[]) =>
-  ran.filter((c) => !/--version|--help|doctor|plugin list$/.test(c))
+  ran.filter((c) => !/--version|--help|doctor|--output json|plugin list$/.test(c))
 
 describe("setup", () => {
   test("a ready machine only gets the plugin added, after asking", async () => {
@@ -153,6 +165,38 @@ describe("setup", () => {
       "media-dictate models download vad",
       `opencode plugin add ${PACKAGE}`,
     ])
+  })
+
+  test("asks for the languages until they are right, unless the settings name them", async () => {
+    const speaks = ["es, en;ru", "es klingon", " es,en  russian "]
+    const machine = fake({ registered: true, languages: [], speaks })
+    assert.equal(await main([], machine.deps), 0)
+    // The first answer never got to a command line.
+    assert.deepEqual(changes(machine.ran), ["media-dictate languages es klingon", "media-dictate languages es en russian"])
+    assert.equal(machine.asked.length, 3)
+    assert.match(machine.asked[0] ?? "", /mother tongue first/)
+
+    const again = fake({ registered: true, languages: ["es", "en"] })
+    assert.equal(await main([], again.deps), 0)
+    assert.deepEqual(again.asked, [])
+    assert.match(again.lines.join("\n"), /languages: es, en/)
+  })
+
+  test("any language is fine, and it says how to name them later", async () => {
+    for (const [argv, asked] of [[[], 1], [["--yes"], 0]] as const) {
+      const machine = fake({ registered: true, languages: [] })
+      assert.equal(await main([...argv], machine.deps), 0)
+      assert.deepEqual(changes(machine.ran), [])
+      assert.equal(machine.asked.length, asked)
+      assert.match(machine.lines.join("\n"), /\/voice languages/)
+    }
+  })
+
+  test("a media-dictate that has no languages command is not asked about", async () => {
+    const machine = fake({ registered: true, languages: undefined })
+    assert.equal(await main([], machine.deps), 0)
+    assert.deepEqual(machine.asked, [])
+    assert.doesNotMatch(machine.lines.join("\n"), /languages/)
   })
 
   test("--yes does every step without asking", async () => {

@@ -38,7 +38,9 @@ before 0.4.0 refuses the command, and nothing else happens.
 `/voice hold` (the default), `/voice tap` and `/voice off` choose what Space
 does, and `/voice` alone asks. The choice is kept in the plugin's storage,
 which OpenCode shares between its windows and sessions, and so is the model
-that `/voice model` chooses: the plugin sends its name in every `start`.
+that `/voice model` chooses: the plugin sends its name in every `start`. The
+languages of `/voice languages` are kept in the settings of `media-dictate`, by
+its `languages` command, and the server reads them in every `start`.
 
 A terminal does not say that a key was released. The kitty keyboard protocol
 can, but OpenCode only asks it to disambiguate keys (`CSI > 5 u`), so a held
@@ -176,6 +178,10 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `previous-language` | Each `start` says the language of the last dictation that left no doubt, also to a server that has just replaced another |
 | `model-download` | One that is missing is downloaded only if the user agrees; dictation goes on with the one before, and changes when the download ends |
 | `model-download-fails` | The notice says why, and the model stays as it was |
+| `languages-dialog` | `/voice languages` asks for them one at a time, from those there were; Esc changes nothing. Named with the command, it does not ask; `any` goes back; `klingon` is refused |
+| `languages-suggested` | The notice suggests it once two languages have been heard without a doubt, and never again, also after a restart |
+| `languages-old-binary` | With `media-dictate` before 0.5.0 there is no such notice, and the command says to update it |
+| `languages-option` | With the `language` option, the command says it goes before |
 | `in-a-session` | The same in a session's prompt, which is not the start screen's |
 | `unfocused-terminal` | The terminal loses the focus while transcribing: inserted |
 | `language-shown` | The toast says «Text inserted · Russian» |
@@ -194,6 +200,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `limit-reached` | The server stops at its limit on its own: the text is inserted |
 | `server-reused` | Two dictations, one server process |
 | `chunked-utf8` | Events written 3 bytes at a time with CRLF and unknown events between them; `ñandú — «código» über ✓` inserted intact |
+| `real-languages` | `media-dictate` writes them in its settings file, and the rest of it stays |
 | `real-silence` | Real binary, 2 s of silence: «No speech detected», draft unchanged |
 | `real-clip` | Real binary, `jfk.wav` played into a PipeWire sink: `Revisa And so, my fellow Americans, ask not…` |
 | `real-hold-clip` | The same, holding Space while it plays |
@@ -229,8 +236,8 @@ Terminator, starts 0.03 s after pressing it.
 - **Not checked yet:** whether a file mention still attaches the file once
   sent; a server on another machine.
 - **Checked by hand, not with the script:** dictating in Spanish, English and
-  Russian with the live words, on a MacBook Air M1 and on Windows with a
-  Ryzen 7 5700U. The setup command was also checked on a Windows runner from
+  Russian with the live words, on a MacBook Air M1, and on Windows and Ubuntu
+  with a Ryzen 7. The setup command was also checked on a Windows runner from
   PowerShell 7, Windows PowerShell and `cmd`.
 
 ## Upstream

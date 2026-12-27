@@ -3,7 +3,8 @@
  * of the others, and trying the GPU with them. The binary does it all, and it
  * is the only one that touches the network, when the user asks for a model.
  */
-import { execFile, spawn } from "node:child_process"
+import { spawn } from "node:child_process"
+import { answer, lastLine } from "./command.ts"
 
 export interface Model {
   readonly name: string
@@ -20,8 +21,6 @@ export interface Models {
   readonly inSettings: string | undefined
 }
 
-/** How long `media-dictate` may take to list its models. */
-const LIST_TIMEOUT_MS = 10_000
 /** How much of a download's stderr is kept for the error message. */
 const STDERR_TAIL = 2_000
 
@@ -73,20 +72,8 @@ export function findModel(known: readonly Model[], asked: string): Model | undef
   return known.find((model) => model.name === asked) ?? (alike.length === 1 ? alike[0] : undefined)
 }
 
-/** What `media-dictate` says went wrong: the last line it wrote. */
-const lastLine = (stderr: string): string | undefined =>
-  stderr.trim().split("\n").pop()?.replace(/^error: /, "") || undefined
-
 export async function listModels(binary: string): Promise<Models> {
-  const list = (...more: string[]) =>
-    new Promise<string>((resolve, reject) => {
-      const options = { timeout: LIST_TIMEOUT_MS, windowsHide: true }
-      execFile(binary, ["models", "list", ...more], options, (error, stdout, stderr) => {
-        const said = lastLine(stderr)
-        if (!error) resolve(stdout)
-        else reject(said ? new Error(said) : error)
-      })
-    })
+  const list = (...more: string[]) => answer(binary, ["models", "list", ...more])
   const [json, text] = await Promise.all([list("--output", "json"), list()])
   return parseModels(json, text)
 }

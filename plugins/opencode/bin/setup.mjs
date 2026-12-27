@@ -28,7 +28,8 @@ const POWERSHELL_ARGS = [
 const HELP = `Usage: npx ${PACKAGE} [setup | remove] [--yes]
 
   setup   (default) Install media-dictate if it is missing, download a Whisper
-          model if none is installed, and add this plugin to OpenCode.
+          model if none is installed, ask for the languages you dictate in,
+          and add this plugin to OpenCode.
   remove  Take this plugin out of OpenCode. media-dictate and its models stay.
 
   --yes   Do every step without asking.`
@@ -44,7 +45,7 @@ const HELP = `Usage: npx ${PACKAGE} [setup | remove] [--yes]
  *
  * @typedef {object} Deps
  * @property {(line: string) => void} out
- * @property {(question: string) => Promise<boolean>} confirm answers false when no one can answer
+ * @property {(question: string) => Promise<string>} ask answers nothing when no one can answer
  * @property {(program: string, args: string[], capture?: boolean) => Run} run
  * @property {(name: string) => string | undefined} which
  * @property {() => string} binary where media-dictate is, looked up again after an install
@@ -71,6 +72,12 @@ function brewTrusts(brew, deps) {
     return false
   }
 }
+
+/**
+ * @param {string} question
+ * @param {Deps} deps
+ */
+const confirm = async (question, deps) => /^y(es)?$/i.test(await deps.ask(`${question} [y/N] `))
 
 /**
  * How to install media-dictate on this machine: the commands, in order.
@@ -165,7 +172,7 @@ async function ensureBinary(yes, deps) {
     return false
   }
   deps.out(`media-dictate is not installed. It can be installed with: ${commandLine(install)}`)
-  if (!yes && !(await deps.confirm("Install it now? [y/N] "))) {
+  if (!yes && !(await confirm("Install it now?", deps))) {
     deps.out("Install it, then run this again.")
     return false
   }
@@ -203,7 +210,7 @@ async function ensureModels(yes, deps) {
       return false
     }
     deps.out(`The Whisper model '${model}' is not installed.`)
-    if (!yes && !(await deps.confirm(`Download it now (media-dictate models download ${model})? [y/N] `))) {
+    if (!yes && !(await confirm(`Download it now (media-dictate models download ${model})?`, deps))) {
       deps.out(`Download it with: media-dictate models download ${model}`)
       return false
     }
@@ -215,11 +222,55 @@ async function ensureModels(yes, deps) {
     deps.out(`✓ model ${model}: ${report.model.found}`)
   }
   if (report.vad.problem) {
-    const ask = "Download the VAD model too (0.8 MiB), which cuts the silence out? [y/N] "
-    if (yes || (await deps.confirm(ask))) deps.run(binary, ["models", "download", "vad"])
+    const question = "Download the VAD model too (0.8 MiB), which cuts the silence out?"
+    if (yes || (await confirm(question, deps))) deps.run(binary, ["models", "download", "vad"])
   }
   if (report.input.problem) deps.out(`! microphone: ${report.input.problem}`)
   return true
+}
+
+/**
+ * The languages in the settings of media-dictate, none for any.
+ *
+ * @param {string} binary
+ * @param {Deps} deps
+ * @returns {string[] | undefined} nothing with a media-dictate before 0.5.0, which has no such command
+ */
+function languagesOf(binary, deps) {
+  try {
+    return JSON.parse(deps.run(binary, ["languages", "--output", "json"], true).stdout).languages
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Asks which languages the user dictates in, unless the settings say it. A
+ * dictation works without them, only with more mistakes.
+ *
+ * @param {boolean} yes
+ * @param {Deps} deps
+ */
+async function ensureLanguages(yes, deps) {
+  const binary = deps.binary()
+  const languages = languagesOf(binary, deps)
+  if (!languages) return
+  if (languages.length > 0) {
+    deps.out(`✓ languages: ${languages.join(", ")}`)
+    return
+  }
+  while (!yes) {
+    const answer = await deps.ask(
+      "Which languages will you dictate in? Your mother tongue first, such as es en ru, or Enter for any: ",
+    )
+    const wanted = answer.split(/[\s,]+/).filter((word) => word !== "")
+    if (wanted.length === 0) break
+    // Nothing else is a code or a name, and this goes to a command line.
+    const valid = wanted.every((word) => /^[a-z]+$/i.test(word))
+    if (valid && deps.run(binary, ["languages", ...wanted]).code === 0) return
+    if (!valid) deps.out("Use codes such as es, or names in English such as spanish.")
+  }
+  deps.out("Any language will be detected. If you dictate in a few, name them: /voice languages in OpenCode.")
 }
 
 /**
@@ -245,6 +296,7 @@ function listed(opencode, deps) {
  */
 async function setup(yes, deps) {
   if (!(await ensureBinary(yes, deps)) || !(await ensureModels(yes, deps))) return 1
+  await ensureLanguages(yes, deps)
   const opencode = deps.which("opencode")
   if (!opencode) {
     deps.out(`OpenCode is not installed here. Once it is: opencode plugin add ${PACKAGE}`)
@@ -252,7 +304,7 @@ async function setup(yes, deps) {
   }
   if (listed(opencode, deps)) {
     deps.out("✓ the plugin is in OpenCode already")
-  } else if (yes || (await deps.confirm(`Add the plugin to OpenCode (opencode plugin add ${PACKAGE})? [y/N] `))) {
+  } else if (yes || (await confirm(`Add the plugin to OpenCode (opencode plugin add ${PACKAGE})?`, deps))) {
     if (deps.run(opencode, ["plugin", "add", PACKAGE]).code !== 0) {
       deps.out("OpenCode could not add the plugin; see above.")
       return 1
@@ -276,7 +328,7 @@ async function remove(yes, deps) {
     deps.out("OpenCode is not installed here: nothing to remove.")
     return 0
   }
-  if (!yes && !(await deps.confirm(`Remove the plugin from OpenCode (opencode plugin remove ${PACKAGE})? [y/N] `))) {
+  if (!yes && !(await confirm(`Remove the plugin from OpenCode (opencode plugin remove ${PACKAGE})?`, deps))) {
     return 1
   }
   const code = deps.run(opencode, ["plugin", "remove", PACKAGE]).code
@@ -332,12 +384,12 @@ function run(program, args, capture = false) {
   return { code: result.status, stdout: result.stdout ?? "" }
 }
 
-/** @type {Deps["confirm"]} */
-async function confirm(question) {
-  if (!process.stdin.isTTY) return false
+/** @type {Deps["ask"]} */
+async function ask(question) {
+  if (!process.stdin.isTTY) return ""
   const prompt = createInterface({ input: process.stdin, output: process.stdout })
   try {
-    return /^y(es)?$/i.test((await prompt.question(question)).trim())
+    return (await prompt.question(question)).trim()
   } finally {
     prompt.close()
   }
@@ -347,7 +399,7 @@ const invoked = process.argv[1] ? realpathSync(process.argv[1]) : ""
 if (invoked === realpathSync(fileURLToPath(import.meta.url))) {
   process.exitCode = await main(process.argv.slice(2), {
     out: (line) => console.log(line),
-    confirm,
+    ask,
     run,
     which: (name) => which(name),
     binary: () => findBinary(undefined),

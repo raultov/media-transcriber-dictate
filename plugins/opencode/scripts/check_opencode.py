@@ -194,6 +194,10 @@ class Tui:
                 return tried
             time.sleep(0.2)
 
+    def languages(self) -> list[str]:
+        """What the languages were set to, each time."""
+        return [line.removeprefix("languages ") for line in self.fake_log() if line.startswith("languages ")]
+
     def all_log(self) -> list[str]:
         log = self.root / "fake.log"
         return log.read_text().splitlines() if log.exists() else []
@@ -980,6 +984,86 @@ def check_model_download_fails(t: Tui):
     return told and model == "", {"told": told, "model": model, "toast": t.toasts()}
 
 
+def check_languages_dialog(t: Tui):
+    """`/voice languages` asks for them one at a time, from those there were;
+    leaving changes nothing, and named with the command it does not ask."""
+    t.type("/voice languages")
+    t.keys("Enter")
+    screen = t.wait_for(lambda s: "Your mother tongue" in s, 5, "the dialog")
+    listed = all(text in screen for text in ("Any language", "English", "Norwegian"))
+    t.type("span")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Another language" in s, 5, "the second question")
+    t.type("russ")
+    t.keys("Enter")
+    t.wait_for(lambda s: "only Spanish and Russian" in s, 5, "the third question")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Languages: Spanish and Russian" in s, 5, "the choice")
+    t.type("/voice languages")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Your mother tongue" in s, 5, "the dialog again")
+    t.keys("Enter", "Enter", "Escape")
+    kept = t.languages()
+    t.type("/voice languages")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Your mother tongue" in s, 5, "the dialog once more")
+    t.keys("Enter", "Enter", "Enter")
+    time.sleep(0.5)
+    for typed, said in (("ru en", "Russian and English"), ("en klingon", "Unknown language 'klingon'"), ("any", "Languages: any")):
+        t.type(f"/voice languages {typed}")
+        t.keys("Enter")
+        t.wait_for(lambda s, said=said: said in s, 5, f"the answer to {typed}")
+    ok = listed and kept == ["es ru"] and t.languages() == ["es ru", "es ru", "ru en", "any"] and t.draft() == []
+    return ok, {"listed": listed, "kept": kept, "set": t.languages(), "draft": t.draft()}
+
+
+def suggested(t: Tui) -> bool:
+    """Dictates, and tells whether it suggests naming the languages."""
+    t.hold_and_say()
+    t.inserted()
+    time.sleep(0.6)
+    return "You dictate in Spanish and Russian" in t.toasts()
+
+
+def check_languages_suggested(t: Tui):
+    """Once two have been heard, and never again."""
+    seen = [suggested(t) for _ in range(4)]
+    t.open()
+    seen.append(suggested(t))
+    return seen == [False, False, True, False, False], {"suggested": seen}
+
+
+def check_languages_old_binary(t: Tui):
+    """One before 0.5.0 has no such command: it says so only when asked."""
+    quiet = not any(suggested(t) for _ in range(2)) and "Text inserted" in t.toasts()
+    t.keys("C-u")
+    t.type("/voice languages es ru")
+    t.keys("Enter")
+    told = "0.5.0 or later" in t.wait_for(lambda s: "media-dictate 0.5" in s or "Languages:" in s, 5, "the refusal")
+    return quiet and told, {"quiet": quiet, "told": told, "toast": t.toasts()}
+
+
+def check_languages_option(t: Tui):
+    """The option of the plugin goes before the settings, so it says so."""
+    t.type("/voice languages")
+    t.keys("Enter")
+    t.wait_for(lambda s: '"language" option' in s or "Your mother tongue" in s, 5, "the refusal")
+    told = "says es,en: change it there" in t.toasts()
+    return told and t.fake_log() == [], {"told": told, "toast": t.toasts(), "log": t.fake_log()}
+
+
+def check_languages_real(t: Tui):
+    """The real binary keeps them in its settings, where the rest stays."""
+    settings = t.dirs["config"] / "media-transcriber-dictate" / "config.toml"
+    settings.parent.mkdir()
+    settings.write_text("# Mine\nvad = true\n")
+    t.type("/voice languages spanish en")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Languages: Spanish and English" in s, 5, "the choice")
+    kept = settings.read_text()
+    return kept == '# Mine\nvad = true\nlanguage = "es,en"\n', {"settings": kept}
+
+
 def check_in_a_session(t: Tui):
     """The prompt of a session is another one than the start screen's."""
     t.type("hola")
@@ -1117,6 +1201,10 @@ CHECKS = {
     "previous-language": (check_previous_language, {"fake": {"language": "ru"}}),
     "model-download": (check_model_download, {"fake": {"download": {"delay": 6}}}),
     "model-download-fails": (check_model_download_fails, {"fake": {"download": {"error": "no route to the host"}}}),
+    "languages-dialog": (check_languages_dialog, {}),
+    "languages-suggested": (check_languages_suggested, {"fake": {"language": ["es", "es", "ru", "en"]}}),
+    "languages-old-binary": (check_languages_old_binary, {"fake": {"old": True, "language": ["es", "ru"]}}),
+    "languages-option": (check_languages_option, {"options": {"language": "es,en"}}),
     "in-a-session": (check_in_a_session, {"sends": 1}),
     "unfocused-terminal": (check_unfocused_terminal, {"fake": {"delay": 1}}),
     "language-shown": (check_language_shown, {"fake": {"language": "ru"}}),
@@ -1147,6 +1235,7 @@ CHECKS = {
     "limit-reached": (check_limit_reached, {"fake": {"limit_after": 1.5}}),
     "server-reused": (check_server_reused, {}),
     "chunked-utf8": (check_chunked_utf8, {"fake": {"text": UTF8, "chunked": True}}),
+    "real-languages": (check_languages_real, {"real": True}),
     "real-silence": (check_real_silence, {"real": True}),
     "real-clip": (check_real_clip, {"real": True, "clip": True}),
     "real-hold-clip": (check_real_hold_clip, {"real": True, "clip": True}),
