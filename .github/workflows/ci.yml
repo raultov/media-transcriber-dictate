@@ -23,6 +23,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: make check
         run: make check
+      # The Linux and Windows binaries are built with it. The runner has no GPU.
+      - name: Vulkan headers and shader compiler
+        run: sudo apt-get install -y --no-install-recommends libvulkan-dev glslc
+      - name: Clippy with the vulkan feature
+        run: make clippy FEATURES=vulkan
+      - name: Tests with the vulkan feature
+        run: make test FEATURES=vulkan
 
   test:
     strategy:

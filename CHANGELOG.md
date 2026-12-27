@@ -4,6 +4,38 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - unreleased
+
+### Added
+
+- **Dictations are transcribed on the GPU where it is faster**: with Vulkan on
+  Linux and Windows, and Metal on Apple Silicon. On an RTX 4060 Ti,
+  `large-v3-turbo-q5_0` takes 0.35 s instead of the 10 s of a Ryzen 9 7950X,
+  and `base` 0.14 s instead of 0.6. There is nothing else to install, and
+  without a usable GPU the same binary works on the CPU, as before.
+- `media-dictate warm-up` tries the GPU with a model and remembers whether to
+  use it. Some GPUs are slower than the CPU, and some drivers fail, so none is
+  used before that. It runs in a process of its own, once for each model and
+  version, and leaves the GPU's programs compiled, for which the first
+  dictation would wait 5 to 10 s. `models download` runs it, and so does
+  `serve` when it has nothing else to do.
+- `doctor` says whether the GPU is used, and why.
+- The JSON output and the protocol's `final` have `language_certain`: whether
+  the language was beyond doubt.
+- `start` takes `previous_language`, for a server that has just started, and
+  `ready` lists `paced-preview`: see `docs/serve-protocol.md`.
+
+### Changed
+
+- **`serve` ends after 10 minutes without a dictation**, instead of only
+  freeing the model. It kept some 100 MB, and would keep the second GPU of a
+  laptop awake. The client starts another one for the next dictation.
+- `serve` does not send the words while they are said with `medium` or
+  `large-v3-turbo-q5_0` on the CPU, also when the settings choose the model:
+  they delayed the text for seconds. On the GPU it does.
+- If the GPU fails during a dictation, or something else has its memory, the
+  CPU transcribes it, and a warning says so.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

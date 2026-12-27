@@ -7,6 +7,7 @@ mod config;
 mod doctor;
 mod draft;
 mod error;
+mod gpu;
 mod install;
 mod keys;
 mod models;

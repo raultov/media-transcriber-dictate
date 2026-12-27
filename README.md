@@ -292,7 +292,7 @@ media-dictate models download small    # base, small, medium, large-v3-turbo-q5_
 | `large-v3-turbo-q5_0` | 12 s | 4 % | 4 % | 3 % |
 
 The wait is the median of six recordings of 3 to 14 s on a Ryzen 9 7950X,
-with no GPU and `language = "es,en,ru"`. The mistakes are over 12 to 60
+without the [GPU](#gpu) and with `language = "es,en,ru"`. The mistakes are over 12 to 60
 sentences of [FLEURS](https://huggingface.co/datasets/google/fleurs) for each
 model and language. `medium` was not measured.
 
@@ -308,6 +308,41 @@ media-transcriber-mcp's included, it downloads nothing. Otherwise it
 fetches the file from a fixed Hugging Face commit into this tool's cache,
 through a temporary file that only takes the model's name once its size and
 SHA-256 match. It never writes to media-transcriber-mcp's cache.
+
+## GPU
+
+The binaries transcribe on the GPU where it is faster than the CPU: with Vulkan
+on Linux and Windows (NVIDIA, AMD and Intel), and with Metal on Apple Silicon.
+The driver of the graphics card is all they need, and without one they use the
+CPU. The wait after a sentence of 6 s:
+
+| Model | Ryzen 9 7950X | GeForce RTX 4060 Ti |
+|---|---|---|
+| `base` | 0.6 s | 0.14 s |
+| `large-v3-turbo-q5_0` | 10 s | 0.35 s |
+
+A GPU can also be slower, such as a small one that draws the desktop at the same
+time, and some drivers fail. So each model is tried on it once, in a process
+of its own, before any dictation uses it. `models download` does it, and so does
+the OpenCode plugin. By hand:
+
+```bash
+media-dictate warm-up                  # with the model in the settings
+media-dictate warm-up -m turbo         # with another one
+media-dictate warm-up --again          # after changing the driver, for instance
+```
+
+It also warms the GPU up: the first time, the driver takes 5 to 10 s to compile
+what it needs, which the first dictation would wait for. After that, nothing
+has to be ready beforehand: the model is loaded while you speak.
+
+`media-dictate doctor` says whether the GPU is used, and why. If it fails during
+a dictation, or something else has its memory, such as a local LLM, the CPU
+transcribes it and a message says so. `gpu = false` in the settings turns the
+GPU off.
+
+`cargo install` builds for the CPU only, unless you add `--features vulkan`,
+`metal` or `cuda`, which need the SDK of each to build.
 
 ## Settings
 
@@ -340,9 +375,9 @@ missing and 7 when there is no input, so a script can check.
 ## Output and exit codes
 
 stdout only carries the result: the text, or one line of JSON with
-`--output json`; the JSON of a transcription holds the text, its language,
-the duration, the model, the effective backend, the warnings and
-the timings. Status and warnings go to stderr. whisper.cpp's own
+`--output json`; the JSON of a transcription holds the text, its language and
+whether it was beyond doubt, the duration, the model, the effective backend,
+the warnings and the timings. Status and warnings go to stderr. whisper.cpp's own
 diagnostics are silenced; `--native-logs` keeps them on stderr.
 
 | Code | Meaning |

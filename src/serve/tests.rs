@@ -20,6 +20,8 @@ const FORMAT: Format = Format {
 struct Fake {
     max_seconds: Option<u64>,
     preview: Option<bool>,
+    /// The model is too large to show the words while they are said.
+    large_model: bool,
     prepare_error: Option<fn() -> DictateError>,
     open_error: Option<fn() -> CaptureError>,
     /// Whether the last source opened is still open.
@@ -56,6 +58,10 @@ impl Platform for Fake {
         }
     }
 
+    fn affords_preview(&self, _job: &String) -> bool {
+        !self.large_model
+    }
+
     fn open(&self, _device: Option<&str>) -> Result<Synthetic, CaptureError> {
         if let Some(failure) = self.open_error {
             return Err(failure());
@@ -73,12 +79,16 @@ struct Canned {
     /// What each preview hears, in order. After the last one, a preview takes
     /// until it is given up.
     previews: std::slice::Iter<'static, &'static str>,
+    /// The language the client said it was, before the first dictation here.
+    previous_language: Option<String>,
 }
 
 impl Decoder for Canned {
     type Job = String;
 
-    fn preload(&mut self, _job: &String) {}
+    fn preload(&mut self, _job: &String, previous_language: Option<String>) {
+        self.previous_language = previous_language;
+    }
 
     fn preview(
         &mut self,
@@ -111,7 +121,8 @@ impl Decoder for Canned {
         }
         Ok(Outcome {
             text: job,
-            language: None,
+            language: self.previous_language.clone(),
+            language_certain: false,
             audio_secs: samples.len() as f64 / 16_000.0,
             model: "ggml-fake.bin".into(),
             vad: false,
@@ -124,7 +135,9 @@ impl Decoder for Canned {
         })
     }
 
-    fn idle(&mut self) {}
+    fn idle(&mut self) -> bool {
+        false
+    }
 }
 
 /// Collects what the server writes, one line at a time.
@@ -227,6 +240,7 @@ fn previewing(previews: &'static [&'static str]) -> Canned {
     Canned {
         gate: None,
         previews: previews.iter(),
+        previous_language: None,
     }
 }
 
@@ -250,7 +264,7 @@ fn test_ready_comes_first_with_the_version() {
             "v": 1,
             "type": "ready",
             "version": env!("CARGO_PKG_VERSION"),
-            "capabilities": ["batch", "cancel", "preview"]
+            "capabilities": ["batch", "cancel", "preview", "paced-preview"]
         })
     );
 }
@@ -378,19 +392,56 @@ fn test_a_cancel_gives_the_preview_up() {
 }
 
 #[test]
-fn test_no_words_are_sent_unless_the_client_and_the_settings_want_them() {
+fn test_no_words_are_sent_unless_they_are_wanted_and_quick() {
     let off = Fake {
         preview: Some(false),
         ..Fake::default()
     };
+    let large = Fake {
+        large_model: true,
+        ..Fake::default()
+    };
     let without = r#"{"v":1,"type":"start","id":"d1"}"#;
-    for (platform, start) in [(Fake::default(), without), (off, START_WITH_PREVIEW)] {
+    for (platform, start) in [
+        (Fake::default(), without),
+        (off, START_WITH_PREVIEW),
+        (large, START_WITH_PREVIEW),
+    ] {
         let session = Session::start(&Arc::new(platform), previewing(&["Revisa"]));
         session.send(start);
         session.expect("recording", "d1");
         session.quiet_for(2_000);
         session.close();
     }
+}
+
+#[test]
+fn test_a_new_server_learns_the_previous_language() {
+    let platform = Arc::new(Fake::default());
+    let session = Session::start(&platform, plain());
+    session.send(r#"{"v":1,"type":"start","id":"d1","previous_language":"ru"}"#);
+    session.expect("recording", "d1");
+    session.request("stop", "d1");
+    session.expect("processing", "d1");
+    assert_eq!(session.expect("final", "d1")["language"], "ru");
+    session.close();
+}
+
+#[test]
+fn test_the_server_ends_once_it_is_of_no_use() {
+    let platform = Arc::new(Fake::default());
+    let session = Session::start(&platform, plain());
+    session.request("start", "d1");
+    session.expect("recording", "d1");
+    // Not while there is a dictation.
+    session.inputs.send(Input::Unused).unwrap();
+    session.quiet_for(200);
+    assert!(platform.microphone_open());
+    session.request("stop", "d1");
+    session.expect("processing", "d1");
+    session.expect("final", "d1");
+    session.inputs.send(Input::Unused).unwrap();
+    session.server.join().unwrap();
 }
 
 #[test]
@@ -519,6 +570,7 @@ fn test_parse() {
             device: None,
             prompt: None,
             preview: false,
+            previous_language: None,
         })
     );
     assert_eq!(
@@ -585,7 +637,7 @@ fn test_lines_are_read_whatever_their_ending_and_encoding() {
         .map(|input| match input {
             Input::Line(line) => line,
             Input::Eof => "EOF".to_string(),
-            Input::Heard { .. } | Input::Done { .. } => panic!("no transcription here"),
+            _ => panic!("no transcription here"),
         })
         .collect();
     assert_eq!(

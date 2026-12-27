@@ -1,16 +1,16 @@
 //! `doctor`: whether this machine is ready to dictate, and why not.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use media_transcriber_core::GpuSettings;
 use serde::Serialize;
 
 use crate::audio::capture::{Limits, Source};
 use crate::audio::mic::{self, Microphone};
 use crate::config::{Loaded, Settings};
 use crate::error::Exit;
+use crate::gpu;
 use crate::keys::Keys;
 use crate::models;
 use crate::record::{self, Recording, Stop};
@@ -22,7 +22,7 @@ const MIC_TEST: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Report {
     pub version: &'static str,
-    /// The backend decoding would use, and why.
+    /// What the model is decoded on, and why.
     pub backend: String,
     /// The settings file, `null` without a home directory.
     pub config: Option<PathBuf>,
@@ -62,13 +62,14 @@ pub fn run(loaded: &Loaded, settings: &Settings, mic_test: bool) -> Report {
     let mic_test = (mic_test && input.problem.is_none())
         .then(|| test_microphone(settings.device.clone()))
         .flatten();
+    let model = whisper(&settings.model, &dirs);
     Report {
         version: env!("CARGO_PKG_VERSION"),
-        backend: GpuSettings::from_flags(!settings.gpu, 0).describe(),
+        backend: gpu::describe(settings.gpu, model.found.as_deref().map(Path::new)),
         config: loaded.path.clone(),
         config_found: loaded.found,
         language: settings.language.clone(),
-        model: whisper(&settings.model, &dirs),
+        model,
         vad: vad(settings.vad, &dirs),
         input,
         inputs: mic::list().map_or(0, |devices| devices.len()),

@@ -4,12 +4,19 @@
 //! The process starts idle and only opens the microphone on `start`. While
 //! it records, a worker thread that owns the Whisper engine loads the model,
 //! so the transcription starts as soon as the recording stops; the model
-//! stays loaded between dictations until it has been idle for 10 minutes.
+//! stays loaded between dictations.
 //! If the client asks for it, the last words are transcribed over and over
 //! while the user speaks, only to show them.
 //! Every accepted `start` ends in exactly one `final`, `cancelled` or
 //! `error`. A `cancel` during the transcription discards its result. The end
 //! of stdin closes the microphone and ends the process.
+//!
+//! So do 10 minutes without a dictation: the driver of the GPU is loaded with
+//! the first model, on the CPU too, and would hold some 100 MB, and keep the
+//! second GPU of a laptop awake, for as long as the client is open.
+//!
+//! The GPU is used once `media-dictate warm-up` found it faster ([`crate::gpu`]).
+//! If nothing has run it for the model, it starts when there is no work left.
 //!
 //! stdout carries only protocol lines, and stderr nothing: no audio and no
 //! text ever leave the process except as the `partial` and `final` the plugin
@@ -17,12 +24,13 @@
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use media_transcriber_core::{DEFAULT_IDLE_TIMEOUT, Engine, EngineConfig, Pcm16kMono};
+use media_transcriber_core::{DEFAULT_IDLE_TIMEOUT, Engine, Language};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -30,6 +38,7 @@ use crate::audio::capture::{CaptureError, Limits, Listener, Recorder, Source};
 use crate::audio::mic::Microphone;
 use crate::config::{self, Overrides, Settings};
 use crate::error::{DictateError, Exit};
+use crate::gpu;
 use crate::record::capture_warnings;
 use crate::transcribe::{Outcome, Prepared};
 
@@ -40,8 +49,11 @@ use live::{Heard, Live, Look, Pace};
 pub const PROTOCOL: u64 = 1;
 /// How often a recording is checked for having ended on its own.
 const TICK: Duration = Duration::from_millis(20);
-/// How often the worker frees a model left idle.
+/// How long the worker waits for work before it does its own: trying the GPU,
+/// and freeing a model left idle.
 const IDLE_CHECK: Duration = Duration::from_secs(30);
+/// How long the worker has to finish when the server ends.
+const GOODBYE: Duration = Duration::from_secs(1);
 /// Longest request line accepted.
 const MAX_LINE: usize = 64 * 1024;
 
@@ -61,6 +73,9 @@ enum Request {
         /// Send the words while they are said, as `partial`.
         #[serde(default)]
         preview: bool,
+        /// The language of the last dictation that was certain of it, for a
+        /// server that has just started.
+        previous_language: Option<String>,
     },
     /// Stop recording and transcribe.
     Stop { id: String },
@@ -74,7 +89,7 @@ enum Request {
 pub enum Event {
     Ready {
         version: &'static str,
-        capabilities: [&'static str; 3],
+        capabilities: [&'static str; 4],
     },
     /// The microphone is open: the user can speak.
     Recording {
@@ -222,14 +237,17 @@ pub trait Platform: Send + Sync + 'static {
     /// Checks the settings and finds the models, before the microphone
     /// opens.
     fn prepare(&self, settings: &Settings) -> Result<Self::Job, DictateError>;
+    /// Whether `job` is quick enough to show the words while they are said.
+    fn affords_preview(&self, job: &Self::Job) -> bool;
     fn open(&self, device: Option<&str>) -> Result<Self::Source, CaptureError>;
 }
 
 /// Turns recordings into text, on the worker thread.
 pub trait Decoder: Send + 'static {
     type Job: Send + 'static;
-    /// Gets ready for `job` while its audio is recorded.
-    fn preload(&mut self, job: &Self::Job);
+    /// Gets ready for `job` while its audio is recorded. `previous_language`
+    /// is only of use before the first job.
+    fn preload(&mut self, job: &Self::Job, previous_language: Option<String>);
     /// The words in `audio`, the last seconds of the recording. `None` when
     /// they are no longer wanted.
     fn preview(
@@ -244,8 +262,9 @@ pub trait Decoder: Send + 'static {
         samples: Vec<f32>,
         warnings: Vec<String>,
     ) -> Result<Outcome, DictateError>;
-    /// Frees what has been idle too long.
-    fn idle(&mut self);
+    /// There is no work. Returns whether it freed the model, which has been
+    /// idle for too long.
+    fn idle(&mut self) -> bool;
 }
 
 /// The user's settings file and the microphone.
@@ -263,6 +282,10 @@ impl Platform for Local {
         Prepared::new(&settings.request())
     }
 
+    fn affords_preview(&self, job: &Prepared) -> bool {
+        job.affords_preview()
+    }
+
     fn open(&self, device: Option<&str>) -> Result<Microphone, CaptureError> {
         Microphone::open(device)
     }
@@ -271,31 +294,39 @@ impl Platform for Local {
 /// The Whisper engine, kept between dictations.
 #[derive(Default)]
 struct Whisper {
-    engine: Option<(EngineConfig, Engine)>,
+    /// And whether it was made for the GPU.
+    engine: Option<(bool, Engine)>,
     /// The language of the last dictation that left no doubt about it.
     heard: Option<String>,
+    /// Why the GPU could not load the model, to tell it with the text.
+    fell_back: Option<String>,
+    /// A model to try the GPU with.
+    untried: Option<PathBuf>,
+    /// The models this process has tried it with, whatever came of it.
+    tried: HashSet<PathBuf>,
 }
 
 impl Whisper {
-    /// The engine for `job`, created anew when the job needs other settings.
+    /// The engine for `job`: the last one, unless that was made for the CPU
+    /// and this one goes to the GPU, or the other way round.
     fn engine(&mut self, job: &Prepared) -> &mut Engine {
-        let config = job.engine_config(Some(DEFAULT_IDLE_TIMEOUT));
-        if self.engine.as_ref().is_some_and(|(c, _)| *c != config) {
-            self.engine = None;
-        }
-        &mut self
-            .engine
-            .get_or_insert_with(|| (config, Engine::new(config)))
-            .1
+        let on_gpu = job.on_gpu();
+        self.engine.take_if(|(was_on_gpu, _)| *was_on_gpu != on_gpu);
+        let new = || (on_gpu, job.engine(Some(DEFAULT_IDLE_TIMEOUT)));
+        &mut self.engine.get_or_insert_with(new).1
     }
 }
 
 impl Decoder for Whisper {
     type Job = Prepared;
 
-    fn preload(&mut self, job: &Prepared) {
+    fn preload(&mut self, job: &Prepared, previous_language: Option<String>) {
+        if self.heard.is_none() {
+            // Only a hint: a bad one is of no use, and no harm.
+            self.heard = previous_language.filter(|code| Language::detect(&[code]).is_ok());
+        }
         // A failure shows again, and is reported, when transcribing.
-        let _ = self.engine(job).load(job.model());
+        self.fell_back = job.load_on(self.engine(job)).unwrap_or_default();
     }
 
     fn preview(
@@ -305,9 +336,10 @@ impl Decoder for Whisper {
         look: &Look,
     ) -> Result<Option<Heard>, DictateError> {
         let options = job.preview_options(look.language.as_deref(), self.heard.as_deref())?;
-        let audio = Pcm16kMono::try_new(audio)?;
         let engine = self.engine(job);
-        let preview = engine.preview(job.model(), audio, &options, &look.cancel)?;
+        let fell_back = job.load_on(engine)?;
+        let preview = job.preview_on(engine, audio, &options, &look.cancel)?;
+        self.fell_back = self.fell_back.take().or(fell_back);
         Ok(preview.map(|preview| Heard {
             text: preview.text,
             certain: preview.language.as_ref().is_some_and(|l| l.certain),
@@ -320,8 +352,14 @@ impl Decoder for Whisper {
         &mut self,
         job: Prepared,
         samples: Vec<f32>,
-        warnings: Vec<String>,
+        mut warnings: Vec<String>,
     ) -> Result<Outcome, DictateError> {
+        warnings.extend(self.fell_back.take());
+        if let Some(model) = job.untried()
+            && self.tried.insert(model.to_path_buf())
+        {
+            self.untried = Some(model.to_path_buf());
+        }
         let mut heard = self.heard.take();
         let engine = self.engine(&job);
         let result = job.run_on(engine, samples, warnings, &mut heard);
@@ -329,10 +367,13 @@ impl Decoder for Whisper {
         result
     }
 
-    fn idle(&mut self) {
-        if let Some((_, engine)) = &mut self.engine {
-            engine.evict_idle(Instant::now());
+    fn idle(&mut self) -> bool {
+        if let Some(model) = self.untried.take() {
+            // If it fails, dictations stay on the CPU.
+            let _ = gpu::start_in_background(&model);
         }
+        let freed = |(_, engine): &mut (_, Engine)| engine.evict_idle(Instant::now());
+        self.engine.as_mut().and_then(freed).is_some()
     }
 }
 
@@ -352,10 +393,15 @@ pub enum Input {
         id: String,
         result: Result<Outcome, DictateError>,
     },
+    /// The worker freed the model: there was no dictation for a long time.
+    Unused,
 }
 
 enum Work<J> {
-    Preload(J),
+    Preload {
+        job: J,
+        previous_language: Option<String>,
+    },
     Preview {
         id: String,
         job: J,
@@ -370,7 +416,8 @@ enum Work<J> {
     },
 }
 
-/// Serves the plugin on stdin and stdout until stdin closes.
+/// Serves the plugin on stdin and stdout until stdin closes, or there is no
+/// dictation for a long time.
 pub fn serve() -> Result<Exit, DictateError> {
     let (inputs_tx, inputs) = mpsc::channel();
     let reader = inputs_tx.clone();
@@ -405,8 +452,9 @@ fn read_lines(mut input: impl BufRead, inputs: &Sender<Input>) {
     let _ = inputs.send(Input::Eof);
 }
 
-/// The server: answers `inputs` on `out` until the end of the input. The
-/// worker sends its results through `feedback`, into `inputs`.
+/// The server: answers `inputs` on `out` until the end of the input, or until
+/// it is of no use. The worker sends its results through `feedback`, into
+/// `inputs`.
 pub fn run<P, D>(
     platform: Arc<P>,
     decoder: D,
@@ -419,7 +467,7 @@ where
     D: Decoder<Job = P::Job>,
 {
     let (jobs, work) = mpsc::channel();
-    std::thread::Builder::new()
+    let worker = std::thread::Builder::new()
         .name("media-dictate-engine".to_string())
         .spawn(move || work_on(decoder, &work, &feedback))?;
     let mut server = Server {
@@ -432,24 +480,36 @@ where
     };
     server.emit(&Event::Ready {
         version: env!("CARGO_PKG_VERSION"),
-        capabilities: ["batch", "cancel", "preview"],
+        capabilities: ["batch", "cancel", "preview", "paced-preview"],
     })?;
     loop {
         match inputs.recv_timeout(TICK) {
             Ok(Input::Line(line)) => server.on_line(&line)?,
             Ok(Input::Heard { id, heard, took }) => server.on_heard(id, heard, took)?,
             Ok(Input::Done { id, result }) => server.on_done(id, result)?,
-            Ok(Input::Eof) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Ok(Input::Unused) if server.is_busy() => {}
+            Ok(Input::Eof | Input::Unused) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => server.on_tick()?,
         }
     }
+    // Closes the microphone, and leaves the worker without work. The process
+    // had better not end while that frees the model: a driver may crash.
+    drop(server);
+    let ends = Instant::now() + GOODBYE;
+    while !worker.is_finished() && Instant::now() < ends {
+        std::thread::sleep(TICK);
+    }
+    Ok(())
 }
 
 /// The worker: owns the decoder and runs its jobs in order.
 fn work_on<D: Decoder>(mut decoder: D, work: &Receiver<Work<D::Job>>, done: &Sender<Input>) {
     loop {
         match work.recv_timeout(IDLE_CHECK) {
-            Ok(Work::Preload(job)) => decoder.preload(&job),
+            Ok(Work::Preload {
+                job,
+                previous_language,
+            }) => decoder.preload(&job, previous_language),
             Ok(Work::Preview {
                 id,
                 job,
@@ -474,7 +534,11 @@ fn work_on<D: Decoder>(mut decoder: D, work: &Receiver<Work<D::Job>>, done: &Sen
                     return;
                 }
             }
-            Err(RecvTimeoutError::Timeout) => decoder.idle(),
+            Err(RecvTimeoutError::Timeout) => {
+                if decoder.idle() && done.send(Input::Unused).is_err() {
+                    return;
+                }
+            }
             Err(RecvTimeoutError::Disconnected) => return,
         }
     }
@@ -522,6 +586,11 @@ struct Server<'a, P: Platform, W: Write> {
 }
 
 impl<P: Platform, W: Write> Server<'_, P, W> {
+    /// Whether there is a dictation to attend to.
+    fn is_busy(&self) -> bool {
+        self.active.is_some() || !self.pending.is_empty()
+    }
+
     fn emit(&mut self, event: &Event) -> std::io::Result<()> {
         #[derive(Serialize)]
         struct Line<'e> {
@@ -544,6 +613,7 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
                 device,
                 prompt,
                 preview,
+                previous_language,
             }) => {
                 let overrides = Overrides {
                     language: language.as_deref(),
@@ -552,7 +622,7 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
                     prompt: prompt.as_deref(),
                     ..Overrides::default()
                 };
-                self.on_start(id, &overrides, preview)
+                self.on_start(id, &overrides, preview, previous_language)
             }
             Ok(Request::Stop { id }) => self.on_stop(&id),
             Ok(Request::Cancel { id }) => self.on_cancel(id),
@@ -564,6 +634,7 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
         id: String,
         overrides: &Overrides<'_>,
         preview: bool,
+        previous_language: Option<String>,
     ) -> std::io::Result<()> {
         if self.active.is_some() {
             let message = "A dictation is already recording";
@@ -577,7 +648,11 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
             Ok(prepared) => prepared,
             Err(failure) => return self.emit(&error_for(id, &failure)),
         };
-        let _ = self.jobs.send(Work::Preload(job.clone()));
+        let preview = preview && settings.preview && platform.affords_preview(&job);
+        let _ = self.jobs.send(Work::Preload {
+            job: job.clone(),
+            previous_language,
+        });
         let limits = Limits {
             max_duration: Duration::from_secs(settings.max_seconds),
             ..Limits::default()
@@ -597,7 +672,7 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
         self.pace.restart();
         self.active = Some(Active {
             id,
-            live: (preview && settings.preview).then(|| Live::new(Instant::now())),
+            live: preview.then(|| Live::new(Instant::now())),
             recorder,
             job,
             max_seconds: settings.max_seconds,

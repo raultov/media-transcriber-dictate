@@ -8,12 +8,13 @@ plugin in [`plugins/opencode`](../plugins/opencode) speaks it.
 ## Lifetime
 
 The client starts `media-dictate serve` the first time the user dictates,
-and keeps it for the rest of its session, so the Whisper model stays loaded
-between dictations. The server answers `ready` at once. It opens the
+and keeps it, so the Whisper model stays loaded between dictations. The
+server answers `ready` at once. It opens the
 microphone only on `start` and closes it on `stop`, on `cancel`, when a
 recording fails and when its stdin closes. When its stdin closes it also
-exits, so it never outlives the client. It frees the model after 10 minutes
-without a dictation.
+exits, so it never outlives the client. After 10 minutes without a dictation
+it frees the model and, since 0.4.0, exits with code 0: the client starts a
+new one for the next dictation, as after any other exit.
 
 stdout carries only protocol lines. stderr carries no audio, prompt or
 transcription; whisper.cpp's own logs are silenced.
@@ -27,7 +28,7 @@ Client to server:
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `start` | `id`; optional `language`, `model`, `device`, `prompt`, `preview` | Open the microphone and record. The first four override the user's settings file; `preview: true` asks for `partial` events |
+| `start` | `id`; optional `language`, `model`, `device`, `prompt`, `preview`, `previous_language` | Open the microphone and record. The first four override the user's settings file; `preview: true` asks for `partial` events; `previous_language` tells a new server the language of the last `final` with `language_certain: true` |
 | `stop` | `id` | Stop recording and transcribe |
 | `cancel` | `id` | Discard the recording, or the transcription in progress |
 
@@ -39,7 +40,7 @@ Server to client:
 | `recording` | `id`, `device`, `sample_rate`, `channels` | The microphone is open: the user can speak |
 | `partial` | `id`, `text`, `language` | The last words so far, while recording. The next one replaces it, and only the `final` counts |
 | `processing` | `id`, `audio_secs`, `limit_reached` | The recording ended, on `stop` or at its limit; transcribing |
-| `final` | `id`, `text` and the rest of `record --output json`: `language`, `audio_secs`, `model`, `vad`, `backend`, `warnings`, `timings` | The text. Empty when there was no speech: insert nothing |
+| `final` | `id`, `text` and the rest of `record --output json`: `language`, `language_certain`, `audio_secs`, `model`, `vad`, `backend`, `warnings`, `timings` | The text. Empty when there was no speech: insert nothing |
 | `cancelled` | `id` | Discarded |
 | `error` | `id` (`null` when the request could not be read), `code`, `message` | Failed |
 
@@ -75,16 +76,25 @@ A dictation:
   which is transcribed anew. The server rests twice as long as each one
   takes, gives up the one it is making when the recording ends, and stops
   after two in a row that took over 1.5 s. Servers before 0.3.0 ignore
-  `preview`; the others list it in the `capabilities` of `ready`.
+  `preview`; the others list it in the `capabilities` of `ready`. Those that
+  also list `paced-preview`, since 0.4.0, send none with a model that is too
+  slow for it on this machine, so a client can always ask. With the others it
+  should not ask for `medium` or `large-v3-turbo-q5_0`, which would delay the
+  text for seconds.
+- **The GPU** is used once `media-dictate warm-up` has found it faster than the
+  CPU with the model. If nothing has run it, the server does, in a process of
+  its own, when it has been without work for 30 s after a dictation. If the GPU
+  fails, or something else has its memory, the CPU transcribes the recording
+  and `warnings` says so. `backend` is the one that was used.
 - **A bad line** gets `error` `INVALID_REQUEST`, and another `v` gets
   `INCOMPATIBLE_PROTOCOL`, before anything opens the microphone. The server
   goes on.
 - **The language** is what `language` says, in the `start` or else in the
   settings: one code, `auto`, or several codes separated by commas to detect
   it among them. While it detects, the server leans towards the language of
-  the last dictation that left no doubt, which settles the short ones. The
-  `final` says the language of the text, or `null` if there was no speech to
-  detect it in.
+  the last dictation that left no doubt, which settles the short ones; one
+  that has just started, towards `previous_language`. The `final` says the
+  language of the text, or `null` if there was no speech to detect it in.
 - **The text is text.** A client inserts it as it is and never runs it,
   whatever it starts with.
 - **If the server exits,** the client treats the dictation in progress as

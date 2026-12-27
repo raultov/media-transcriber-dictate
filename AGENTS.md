@@ -23,6 +23,11 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
   cache: it is only read.
 - **Only the user's settings file.** Never read settings from the working
   directory or a project.
+- **No dictation uses an untried GPU.** Drivers crash, hang or are slower
+  than the CPU, so only `warm-up --trial`, a process of its own, uses one
+  for the first time (`src/gpu.rs`). Whatever uses the GPU in a dictation
+  goes through `Prepared`, which marks it for as long as it lasts, and has
+  the CPU to fall back on: the user has already spoken.
 - Decoding settings must stay those of media-transcriber-mcp unless a
   change is meant: `tests/equivalence.rs` compares with its reference
   transcripts. Recordings only differ in `fit_window`.
@@ -43,7 +48,9 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
 `make check` must be green before committing: `cargo fmt -- --check`,
 `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo doc`,
 `cargo dupes check` (0%) and `cargo publish --dry-run`. Never use
-`--all-features`.
+`--all-features`: each GPU backend needs its own SDK. After touching the GPU
+or the engine, also `make clippy test FEATURES=vulkan`, and dictate with a
+GPU, and without one (`VK_DRIVER_FILES=/nonexistent` on Linux).
 
 ## Development workspace
 
@@ -53,6 +60,10 @@ Cargo workspace (not a repository) that patches the core to the checkout
 next to it. There, cargo uses the workspace's `Cargo.lock`: after changing
 dependencies, run `make lock` to update this repository's own before
 committing.
+
+`whisper-rs-sys` comes from media-transcriber-mcp, patched, by a fixed commit in
+`[patch.crates-io]`; the workspace takes its checkout instead. After a change
+there that matters here, push it and move the `rev`.
 
 ## Releasing
 

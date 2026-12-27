@@ -75,6 +75,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: make check
         run: make check
+      # The Linux and Windows binaries are built with the vulkan feature, so it
+      # gets the same lint and test gates. The runner has no GPU.
+      - name: Vulkan headers and shader compiler
+        run: sudo apt-get install -y --no-install-recommends libvulkan-dev glslc
+      - name: Clippy with the vulkan feature
+        run: make clippy FEATURES=vulkan
+      - name: Tests with the vulkan feature
+        run: make test FEATURES=vulkan
 
   # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
@@ -164,8 +172,13 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
-      # Hand-added (kept by allow-dirty = ["ci"]): the CPU whisper.cpp is
-      # built for, and its optimization. See the script header.
+      # Hand-added (kept by allow-dirty = ["ci"]): this target's GPU backend,
+      # and the toolchain that builds it. See the script header.
+      - name: Select GPU backend
+        shell: bash
+        run: .github/scripts/release-gpu-backend.sh "${{ join(matrix.targets, ' ') }}"
+      # Hand-added: the CPU whisper.cpp is built for, and its optimization.
+      # See the script header.
       - name: Select CPU flags
         shell: bash
         run: .github/scripts/release-cpu-flags.sh "${{ join(matrix.targets, ' ') }}"

@@ -2,16 +2,19 @@
 //! warnings out.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use media_transcriber_core::{
-    DecodeOptions, Engine, EngineConfig, Language, ModelLoad, ModelSpec, Pcm16kMono,
-    PreviewOptions, SAMPLE_RATE, sanitize_prompt,
+    DecodeOptions, Engine, EngineConfig, Error as CoreError, Language, ModelLoad, ModelSpec,
+    Pcm16kMono, Preview, PreviewOptions, SAMPLE_RATE, Transcript, sanitize_prompt,
 };
 use serde::Serialize;
 
 use crate::audio::wav;
 use crate::error::DictateError;
+use crate::gpu::{self, Choice, InUse};
 use crate::models;
 
 /// Threads for a preview, at most. A few seconds of audio gain little from
@@ -40,6 +43,8 @@ pub struct Outcome {
     /// The language of the text: the requested one or the detected one.
     /// `null` when there was no speech to detect it in.
     pub language: Option<String>,
+    /// Whether that is beyond doubt.
+    pub language_certain: bool,
     pub audio_secs: f64,
     /// File name of the Whisper model.
     pub model: String,
@@ -112,7 +117,10 @@ pub fn transcribe_file(wav_path: &Path, request: &Request<'_>) -> Result<Outcome
 pub struct Prepared {
     options: DecodeOptions,
     model: ModelSpec,
-    no_gpu: bool,
+    /// The model is too large to show the words while they are said on a CPU:
+    /// it would only delay the text.
+    large: bool,
+    decode_on: Choice,
     warnings: Vec<String>,
 }
 
@@ -136,10 +144,16 @@ impl Prepared {
         } else {
             None
         };
+        let decode_on = if request.no_gpu {
+            Choice::Cpu
+        } else {
+            gpu::choose(&whisper)
+        };
         Ok(Self {
             options,
+            large: models::is_larger_than_small(&whisper),
             model: ModelSpec { whisper, vad },
-            no_gpu: request.no_gpu,
+            decode_on,
             warnings,
         })
     }
@@ -147,12 +161,13 @@ impl Prepared {
     /// Loads the model and transcribes `samples`, 16 kHz mono. `warnings`
     /// come before those of the transcription.
     pub fn run(self, samples: Vec<f32>, warnings: Vec<String>) -> Result<Outcome, DictateError> {
-        let mut engine = Engine::new(self.engine_config(None));
+        let mut engine = self.engine(None);
         self.run_on(&mut engine, samples, warnings, &mut None)
     }
 
-    /// [`Prepared::run`] on an engine that may hold the model already. It
-    /// must have been created with [`Prepared::engine_config`].
+    /// [`Prepared::run`] on an engine that may hold the model already: that
+    /// of [`Prepared::engine`], also from another one with the same
+    /// [`Prepared::on_gpu`].
     ///
     /// `heard` is the language the user was last heard in without a doubt. It
     /// decides when a few words are not enough to detect theirs, and it is
@@ -189,20 +204,71 @@ impl Prepared {
         Ok(PreviewOptions::new(language, threads))
     }
 
-    /// The engine this transcription needs, keeping its model for
+    /// A new engine for this transcription, which keeps its model for
     /// `idle_timeout` between calls.
-    pub fn engine_config(&self, idle_timeout: Option<Duration>) -> EngineConfig {
-        EngineConfig {
-            no_gpu: self.no_gpu,
-            gpu_device: 0,
-            idle_timeout,
+    pub fn engine(&self, idle_timeout: Option<Duration>) -> Engine {
+        if let Choice::Gpu(tried) = &self.decode_on {
+            let engine = Engine::new(EngineConfig {
+                no_gpu: false,
+                gpu_device: 0,
+                idle_timeout,
+            });
+            if gpu::name(engine.gpu()).as_ref() == Some(tried) {
+                return engine;
+            }
+            // Another one now, or none.
+            gpu::forget(&self.model.whisper);
         }
+        cpu_engine(idle_timeout)
     }
 
-    /// The model files, to load before the audio arrives.
-    pub fn model(&self) -> &ModelSpec {
-        &self.model
+    pub fn on_gpu(&self) -> bool {
+        matches!(self.decode_on, Choice::Gpu(_))
     }
+
+    /// The model the GPU was not tried with, if it was not.
+    pub fn untried(&self) -> Option<&Path> {
+        (self.decode_on == Choice::Untried).then_some(&self.model.whisper)
+    }
+
+    /// Whether it is quick enough to show the words while they are said.
+    pub fn affords_preview(&self) -> bool {
+        self.on_gpu() || !self.large
+    }
+
+    /// Loads the model on `engine`, unless it is there already. Returns why it
+    /// is on the CPU now, if the GPU could not load it.
+    pub fn load_on(&self, engine: &mut Engine) -> Result<Option<String>, DictateError> {
+        let _in_use = InUse::new(engine, &self.model.whisper);
+        Ok(match engine.load(&self.model)? {
+            ModelLoad::Loaded { gpu_fallback, .. } => gpu_fallback,
+            _ => None,
+        })
+    }
+
+    /// The words in `audio`, the end of a recording that goes on. `None` when
+    /// `cancel` was set meanwhile, or the GPU had no room for a large model.
+    pub fn preview_on(
+        &self,
+        engine: &mut Engine,
+        audio: Vec<f32>,
+        options: &PreviewOptions,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Option<Preview>, DictateError> {
+        let _in_use = InUse::new(engine, &self.model.whisper);
+        if self.large && !engine.gpu().uses_gpu() {
+            return Ok(None);
+        }
+        Ok(engine.preview(&self.model, Pcm16kMono::try_new(audio)?, options, cancel)?)
+    }
+}
+
+fn cpu_engine(idle_timeout: Option<Duration>) -> Engine {
+    Engine::new(EngineConfig {
+        no_gpu: true,
+        gpu_device: 0,
+        idle_timeout,
+    })
 }
 
 /// Loads the model, transcribes `samples` and collects what to report.
@@ -212,42 +278,42 @@ fn transcribe_with(
     samples: Vec<f32>,
     heard: &mut Option<String>,
 ) -> Result<Outcome, DictateError> {
+    let audio_secs = samples.len() as f64 / f64::from(SAMPLE_RATE);
+
+    let started = Instant::now();
+    let fell_back = prepared.load_on(engine)?;
+    let load_secs = started.elapsed().as_secs_f64();
     let Prepared {
         options,
         model,
         mut warnings,
         ..
     } = prepared;
-    let audio_secs = samples.len() as f64 / f64::from(SAMPLE_RATE);
+    warnings.extend(fell_back);
 
     let started = Instant::now();
-    if let ModelLoad::Loaded {
-        gpu_fallback: Some(reason),
-        ..
-    } = engine.load(&model)?
-    {
-        warnings.push(reason);
-    }
-    let load_secs = started.elapsed().as_secs_f64();
-
-    let started = Instant::now();
-    let transcript = engine.transcribe(&model, Pcm16kMono::try_new(samples)?, &options, None)?;
+    let transcript = decode(engine, &model, &samples, &options, &mut warnings)?;
     let transcribe_secs = started.elapsed().as_secs_f64();
 
     warnings.extend(transcript.warnings.iter().map(ToString::to_string));
     let text = transcript.plain_text();
-    let language = match transcript.language {
+    let (language, language_certain) = match transcript.language {
         Some(spoken) => {
             if spoken.certain {
                 *heard = Some(spoken.code.clone());
             }
-            Some(spoken.code)
+            (Some(spoken.code), spoken.certain)
         }
-        None => fixed_language(&options.language),
+        None => {
+            let fixed = fixed_language(&options.language);
+            let certain = fixed.is_some();
+            (fixed, certain)
+        }
     };
     Ok(Outcome {
         text,
         language,
+        language_certain,
         audio_secs,
         model: models::file_label(&model.whisper),
         vad: transcript.vad.is_some(),
@@ -258,6 +324,30 @@ fn transcribe_with(
             transcribe_secs,
         },
     })
+}
+
+/// Transcribes on `engine` and, if that is on the GPU and fails, on a new one
+/// on the CPU that takes its place: the user has spoken already.
+fn decode(
+    engine: &mut Engine,
+    model: &ModelSpec,
+    samples: &[f32],
+    options: &DecodeOptions,
+    warnings: &mut Vec<String>,
+) -> Result<Transcript, DictateError> {
+    let attempt = |engine: &mut Engine| {
+        let _in_use = InUse::new(engine, &model.whisper);
+        engine.transcribe(model, Pcm16kMono::try_new(samples)?, options, None)
+    };
+    match attempt(engine) {
+        Err(CoreError::Inference(reason)) if engine.gpu().uses_gpu() => {
+            gpu::forget(&model.whisper);
+            warnings.push(format!("The GPU failed, and the CPU took over: {reason}"));
+            *engine = cpu_engine(engine.idle_timeout());
+            Ok(attempt(engine)?)
+        }
+        result => Ok(result?),
+    }
 }
 
 /// The language that was asked for, unless it was left to detect.
@@ -355,7 +445,8 @@ mod tests {
                 whisper: "ggml-base.bin".into(),
                 vad: None,
             },
-            no_gpu: true,
+            large: false,
+            decode_on: Choice::Cpu,
             warnings: Vec::new(),
         };
         let detect = Language::detect(&["es", "en"]).unwrap();
@@ -370,6 +461,27 @@ mod tests {
             options(Some("es"), Some("en")).language,
             Language::parse(Some("es")).unwrap()
         );
+    }
+
+    #[test]
+    fn test_a_large_model_only_affords_previews_on_the_gpu() {
+        let affords = |large, decode_on| {
+            Prepared {
+                options: DecodeOptions::default(),
+                model: ModelSpec {
+                    whisper: "ggml-medium.bin".into(),
+                    vad: None,
+                },
+                large,
+                decode_on,
+                warnings: Vec::new(),
+            }
+            .affords_preview()
+        };
+        assert!(affords(false, Choice::Cpu));
+        assert!(!affords(true, Choice::Cpu));
+        assert!(!affords(true, Choice::Untried));
+        assert!(affords(true, Choice::Gpu("Radeon".into())));
     }
 
     #[test]
@@ -399,6 +511,7 @@ mod tests {
         let outcome = Outcome {
             text: "Hola.".into(),
             language: None,
+            language_certain: false,
             audio_secs: 1.5,
             model: "ggml-base.bin".into(),
             vad: true,
@@ -414,6 +527,7 @@ mod tests {
             serde_json::json!({
                 "text": "Hola.",
                 "language": null,
+                "language_certain": false,
                 "audio_secs": 1.5,
                 "model": "ggml-base.bin",
                 "vad": true,

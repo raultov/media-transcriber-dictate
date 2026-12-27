@@ -30,6 +30,15 @@ cognitive_complexity = "warn"
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
 
+[features]
+# On the CPU only by default, so `cargo install` needs no GPU toolchain. Each
+# of these also builds a GPU backend of whisper.cpp, and needs its SDK. The
+# release binaries have Vulkan on Linux and Windows, and Metal on Apple Silicon.
+default = []
+cuda = ["media-transcriber-core/cuda"]
+vulkan = ["media-transcriber-core/vulkan"]
+metal = ["media-transcriber-core/metal"]
+
 [dependencies]
 media-transcriber-core = "0.2.0"
 clap = { version = "4.6.0", features = ["derive"] }
@@ -52,6 +61,17 @@ signal-hook = "0.3.18"
 
 [dev-dependencies]
 tempfile = "3.10.1"
+
+# whisper.cpp as media-transcriber-mcp patches it (its vendor/README.md). A
+# Vulkan build opens the loader at run time instead of linking it, so it also
+# starts where there is none; a model that does not fit on the GPU is an error
+# and not the end of the process; and Windows builds are optimized. It only
+# applies to builds from this repository: `cargo install` from crates.io uses
+# the upstream crate.
+[patch.crates-io]
+whisper-rs-sys = { git = "https://github.com/raultov/media-transcriber-mcp", rev = "5238138d5748549beb4d039bfd13b30eeed733ad" }
+# TEMPORARY, until media-transcriber-core 0.2.1 is published.
+media-transcriber-core = { git = "https://github.com/raultov/media-transcriber-core", rev = "e0b8ef9ee932f42b7f2ffb1e7e914bb61a271331" }
 
 # The profile that 'dist' builds the release binaries with. Inside the
 # media-transcriber/ development workspace the workspace's own copy applies.

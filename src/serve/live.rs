@@ -3,7 +3,8 @@
 //!
 //! It is all optional. A preview never delays the text that counts: it is
 //! given up when the recording ends, it rests twice as long as it works, and
-//! a machine too slow for it stops trying.
+//! a machine too slow for it stops trying. With a model that is too large for
+//! the CPU there are none ([`crate::transcribe::Prepared::affords_preview`]).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

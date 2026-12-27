@@ -6,7 +6,7 @@
 //! an explicit path. The working directory is never searched, so a
 //! repository cannot plant weights that get loaded.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -307,6 +307,20 @@ pub fn write_list(
     Ok(())
 }
 
+/// The width of the encoder of `small`.
+const SMALL_WIDTH: u32 = 768;
+
+/// Whether the Whisper model at `path` is larger than `small`, going by the
+/// width of its encoder. `false` when the file does not say.
+pub fn is_larger_than_small(path: &Path) -> bool {
+    // The file starts with "ggml" as a number, the size of the vocabulary,
+    // and the length and width of the encoder.
+    let mut header = [[0; 4]; 4];
+    let read =
+        std::fs::File::open(path).and_then(|mut file| file.read_exact(header.as_flattened_mut()));
+    read.is_ok() && header[0] == *b"lmgg" && u32::from_le_bytes(header[3]) > SMALL_WIDTH
+}
+
 /// File name of a model path, for messages and the JSON output.
 pub fn file_label(path: &Path) -> String {
     media_transcriber_core::display_name(path)
@@ -484,6 +498,27 @@ mod tests {
             "{text}"
         );
         assert_eq!(text.lines().filter(|l| l.starts_with('*')).count(), 1);
+    }
+
+    #[test]
+    fn test_the_size_of_a_model_is_in_its_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ggml-custom.bin");
+        let is_larger = |header: &[u8]| {
+            std::fs::write(&path, header).unwrap();
+            is_larger_than_small(&path)
+        };
+        let header = |width: u32| {
+            let numbers = [0x6767_6d6c, 51_866, 1_500, width];
+            numbers.map(u32::to_le_bytes).concat()
+        };
+        assert!(is_larger(&header(1_280)), "large-v3-turbo");
+        assert!(is_larger(&header(1_024)), "medium");
+        assert!(!is_larger(&header(768)), "small");
+        assert!(!is_larger(&header(512)), "base");
+        assert!(!is_larger(b"not a model, whatever it is"));
+        assert!(!is_larger(b"lmgg"));
+        assert!(!is_larger_than_small(&dir.path().join("missing.bin")));
     }
 
     #[test]

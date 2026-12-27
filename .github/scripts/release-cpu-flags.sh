@@ -6,9 +6,6 @@
 #                  (Raspberry Pi 5, AWS Graviton2 and anything later). With
 #                  the ARMv8.0 baseline a transcription takes four times
 #                  longer.
-#   Windows     -> the optimization flags. The cmake crate drops them with the
-#                  Visual Studio generator, and whisper-rs-sys 0.15 does not
-#                  put them back.
 #   the others  -> nothing to set: GGML_NATIVE=OFF gives AVX2 on x86_64, and
 #                  Apple's compiler targets the M1.
 #
@@ -30,18 +27,9 @@ if [ "$target" = aarch64-unknown-linux-gnu ]; then
 fi
 
 if [ "$check" = no ]; then
-  # whisper-rs-sys hands GGML_* and CMAKE_* variables to CMake.
-  case "$target" in
-    aarch64-unknown-linux-gnu)
-      echo "GGML_CPU_ARM_ARCH=$arm_arch"
-      ;;
-    *-windows-msvc)
-      # /MT, because dist links the C runtime statically. A plain cargo build
-      # links it dynamically and needs /MD, as the README says.
-      echo "CMAKE_C_FLAGS_RELEASE=/nologo /MT /O2 /Ob2 /DNDEBUG"
-      echo "CMAKE_CXX_FLAGS_RELEASE=/nologo /MT /O2 /Ob2 /DNDEBUG /EHsc /utf-8"
-      ;;
-  esac | tee -a "${GITHUB_ENV:-/dev/null}"
+  if [ -n "$arm_arch" ]; then
+    echo "GGML_CPU_ARM_ARCH=$arm_arch" | tee -a "${GITHUB_ENV:-/dev/null}"
+  fi
   exit 0
 fi
 

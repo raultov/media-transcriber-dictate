@@ -46,6 +46,9 @@ pub enum DictateError {
     /// `models download` failed; the message says why.
     #[error("{0}")]
     Download(String),
+    /// `warm-up` failed: dictations stay on the CPU.
+    #[error("Cannot try the GPU: {0}")]
+    Trial(#[source] std::io::Error),
     #[error("Cannot write the output: {0}")]
     Output(#[from] std::io::Error),
 }
@@ -57,8 +60,7 @@ impl DictateError {
             Self::InvalidInput(_) => Exit::InvalidInput,
             Self::Core(e) => core_exit(e),
             Self::Capture(_) => Exit::CaptureFailed,
-            Self::Download(_) => Exit::Failure,
-            Self::Output(_) => Exit::Failure,
+            Self::Download(_) | Self::Trial(_) | Self::Output(_) => Exit::Failure,
         }
     }
 }
@@ -133,8 +135,9 @@ mod tests {
             DictateError::InvalidInput("x".into()).exit(),
             Exit::InvalidInput
         );
-        let closed = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
-        assert_eq!(DictateError::Output(closed).exit(), Exit::Failure);
+        let closed = || std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        assert_eq!(DictateError::Output(closed()).exit(), Exit::Failure);
+        assert_eq!(DictateError::Trial(closed()).exit(), Exit::Failure);
         assert_eq!(
             DictateError::Capture(CaptureError::Overrun).exit(),
             Exit::CaptureFailed

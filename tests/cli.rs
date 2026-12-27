@@ -200,6 +200,36 @@ fn a_missing_model_exits_3_before_the_microphone_opens() {
 }
 
 #[test]
+fn warming_up_without_a_model_exits_3() {
+    let home = tempfile::tempdir().expect("temporary directory");
+    let output = dictate_at(home.path(), &["warm-up"]);
+    assert_fails(&output, 3, "media-dictate models download base");
+}
+
+#[test]
+fn a_gpu_that_is_not_to_be_used_says_why() {
+    // Whatever the build and the machine: this is no model.
+    let bogus = |settings: &str| {
+        let home = home_with_settings(settings);
+        let model = home.path().join("ggml-bogus.bin");
+        std::fs::write(&model, b"not a ggml model").expect("write the bogus model");
+        let args = ["warm-up", "--model", model.to_str().unwrap()];
+        let output = dictate_at(home.path(), &args);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let said = bogus("");
+    assert!(
+        said.starts_with("CPU: ") && said.lines().count() == 1,
+        "{said}"
+    );
+    assert_eq!(
+        bogus("gpu = false\n"),
+        "CPU: the settings turn the GPU off\n"
+    );
+}
+
+#[test]
 fn the_diagnostic_transcribe_ignores_the_settings() {
     // An invalid language in the settings would exit 4; the missing model
     // is what fails.
