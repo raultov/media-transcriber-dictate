@@ -31,7 +31,8 @@ from the same microphone at once.
 
 `/voice hold` (the default), `/voice tap` and `/voice off` choose what Space
 does, and `/voice` alone asks. The choice is kept in the plugin's storage,
-which OpenCode shares between its windows and sessions.
+which OpenCode shares between its windows and sessions, and so is the model
+that `/voice model` chooses: the plugin sends its name in every `start`.
 
 A terminal does not say that a key was released. The kitty keyboard protocol
 can, but OpenCode only asks it to disambiguate keys (`CSI > 5 u`), so a held
@@ -163,6 +164,9 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `key-invalid` | `key: "g"`: refused with a message, and Space dictates |
 | `voice-off` | `/voice off`: a held Space types spaces; `<leader>d` still dictates |
 | `voice-dialog` | `/voice` asks; the choice survives a restart; `/voice nada` is refused |
+| `model-dialog` | `/voice model` lists the models; the one picked is used from the next dictation on, also after a restart, and without live words if it is too slow for them. `default` goes back; `nada` is refused |
+| `model-download` | One that is missing is downloaded only if the user agrees; dictation goes on with the one before, and changes when the download ends |
+| `model-download-fails` | The notice says why, and the model stays as it was |
 | `in-a-session` | The same in a session's prompt, which is not the start screen's |
 | `unfocused-terminal` | The terminal loses the focus while transcribing: inserted |
 | `language-shown` | The toast says «Text inserted · Russian» |

@@ -282,6 +282,20 @@ media-dictate models list --verify     # also checks every SHA-256
 media-dictate models download small    # base, small, medium, large-v3-turbo-q5_0, vad
 ```
 
+`base` is the default. In OpenCode, `/voice model` changes it; elsewhere, the
+`model` [setting](#settings) does. What to expect of each:
+
+| Model | Wait after you stop | Wrong words in Spanish | in English | in Russian |
+|---|---|---|---|---|
+| `base` | 0.7 s | 11 % | 9 % | 19 % |
+| `small` | 1.9 s | 7 % | 6 % | 9 % |
+| `large-v3-turbo-q5_0` | 12 s | 4 % | 4 % | 3 % |
+
+The wait is the median of six recordings of 3 to 14 s on a Ryzen 9 7950X,
+with no GPU and `language = "es,en,ru"`. The mistakes are over 12 to 60
+sentences of [FLEURS](https://huggingface.co/datasets/google/fleurs) for each
+model and language. `medium` was not measured.
+
 Models are given by name or by path. Names are looked up in
 `~/.cache/media-transcriber-dictate/` and then, read-only, in
 `~/.cache/media-transcriber-mcp/`, where media-transcriber-mcp downloads

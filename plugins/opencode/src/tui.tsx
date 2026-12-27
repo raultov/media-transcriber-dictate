@@ -10,11 +10,13 @@
  * footer shows «● REC» once it really is open, and then the last words heard.
  */
 import { Plugin } from "@opencode/plugin/tui"
+import type { DialogSelectOptions } from "@opencode/plugin/tui/context"
 import { Show, createEffect, createSignal } from "solid-js"
 import { findBinary } from "./binary.js"
 import { type Editor, eraseSpaces, insertDictation } from "./draft"
 import { PLUGIN_ID } from "./id"
 import { lastWords } from "./live"
+import { type Model, downloadModel, findModel, listModels, showsLiveWords, sizeLabel, traits } from "./models"
 import { type DictationEvent, DictationServer } from "./server"
 import { DictationKey, type VoiceMode, dictationKey, isVoiceMode, keyName } from "./voice"
 
@@ -132,6 +134,13 @@ export default Plugin.define({
     const [voice, setVoice] = context.storage.store<{ mode: VoiceMode; used: boolean }>("voice", {
       initial: { mode: "hold", used: false },
     })
+    // The model picked here goes before the settings of media-dictate, and an
+    // empty one leaves it to them.
+    const [choice, setChoice] = context.storage.store<{ model: string }>("model", { initial: { model: "" } })
+    /** The model being downloaded. */
+    const [downloading, setDownloading] = createSignal<string>()
+    /** The last model picked, while it is not in use yet. */
+    let picked: string | undefined
     const key = dictationKey(options.key) ?? "space"
     const name = keyName(key)
     const talk = new DictationKey(key)
@@ -265,8 +274,10 @@ export default Plugin.define({
       }
       // Cancelled while the server started.
       if (current !== id) return
-      const { language, model, device } = options
-      server.send({ type: "start", id, language, model, device, preview: true })
+      const { language, device } = options
+      const model = choice.model || options.model
+      const preview = model === undefined || showsLiveWords(model)
+      server.send({ type: "start", id, language, model, device, preview })
     }
 
     const stop = () => {
@@ -380,18 +391,101 @@ export default Plugin.define({
       )
     }
 
-    /** `/voice hold`, `tap` or `off`; alone, or from the palette, it asks. */
+    /** A choice in a wide dialog, or the longest rows would be cut. */
+    const ask = <Value,>(options: DialogSelectOptions<Value>): Promise<Value | undefined> => {
+      const answer = context.ui.dialog.select(options)
+      context.ui.dialog.set({ size: "large" })
+      return answer
+    }
+
+    const useModel = (model: string, instead: string | undefined) => {
+      picked = undefined
+      const what = model === "" ? `${instead ?? "the one"} (from the settings)` : model
+      setChoice((draft) => void (draft.model = model)).then(
+        () => toast(`Model: ${what}`, "success"),
+        (error: unknown) => toast(`The model could not be saved: ${String(error)}`, "error"),
+      )
+    }
+
+    /** Asks, and downloads `model`. Returns whether it is there, and still wanted. */
+    const fetchModel = async ({ name: model, size }: Model): Promise<boolean> => {
+      if (downloading() !== undefined) {
+        toast(`Still downloading ${downloading()}: wait for it to end`, "error")
+        return false
+      }
+      const agreed = await context.ui.dialog.confirm({
+        title: `Download ${model}?`,
+        message: `${sizeLabel(size)} from Hugging Face, only once. You can go on dictating meanwhile.`,
+        label: { confirm: "Download", cancel: "Cancel" },
+      })
+      if (!agreed) return false
+      picked = model
+      setDownloading(model)
+      try {
+        await downloadModel(options.binary, model)
+      } catch (error) {
+        toast(`${model} was not downloaded: ${startFailure(options.binary, error)}`, "error")
+        return false
+      } finally {
+        setDownloading(undefined)
+      }
+      if (picked === model) return true
+      toast(`${model} is installed`, "success")
+      return false
+    }
+
+    /** `/voice model`, with a name, `default`, or nothing to be asked. */
+    const chooseModel = async (asked = "") => {
+      const models = await listModels(options.binary).catch((error: unknown) => {
+        toast(startFailure(options.binary, error), "error")
+      })
+      if (!models) return
+      const instead = options.model ?? models.inSettings
+      let model: string | undefined
+      if (asked === "") {
+        model = await ask({
+          title: "Dictation model",
+          options: [
+            ...models.known.map(({ name: title, size, installed }) => ({
+              value: title,
+              title,
+              description: traits(title),
+              footer: installed ? "installed" : `download, ${sizeLabel(size)}`,
+            })),
+            { value: "", title: "Default", description: `${instead ?? "the one"}, from the settings` },
+          ],
+          current: choice.model,
+        })
+      } else {
+        model = asked === "default" ? "" : findModel(models.known, asked)?.name
+        if (model === undefined) {
+          const names = models.known.map((known) => known.name).join(", ")
+          toast(`There is no model ${asked}: use ${names} or default`, "error")
+        }
+      }
+      if (model === undefined) return
+      const missing = models.known.find((known) => known.name === model && !known.installed)
+      if (missing && !(await fetchModel(missing))) return
+      useModel(model, instead)
+    }
+
+    /**
+     * `/voice hold`, `tap` or `off`; alone, or from the palette, it asks.
+     * `/voice model` is about the model instead.
+     */
     const chooseVoiceMode = async (input = "") => {
       const asked = input.trim().toLowerCase()
+      const [first, ...rest] = asked.split(/\s+/)
+      if (first === "model") return chooseModel(rest.join(" "))
       if (isVoiceMode(asked)) {
         setVoiceMode(asked)
         return
       }
       if (asked !== "") {
-        toast(`/voice ${asked} does not exist: use hold, tap or off`, "error")
+        toast(`/voice ${asked} does not exist: use hold, tap, off or model`, "error")
         return
       }
-      const mode = await context.ui.dialog.select<VoiceMode>({
+      const mode = await ask<VoiceMode>({
         title: `Dictate with ${name}`,
         options: modes,
         current: voice.mode,
@@ -418,6 +512,13 @@ export default Plugin.define({
           palette: true,
           slash: { name: "voice", arguments: true },
           run: chooseVoiceMode,
+        },
+        {
+          id: "media-dictate.model",
+          title: "Dictation model",
+          group: "Dictation",
+          palette: true,
+          run: () => chooseModel(),
         },
       ],
     }))
@@ -459,6 +560,7 @@ export default Plugin.define({
         case "transcribing":
           return "transcribing…"
         default:
+          if (downloading() !== undefined) return `↓ downloading ${downloading()}…`
           // Until it is used for the first time, or turned off.
           if (voice.used || voice.mode === "off" || promptMode() === "shell") return ""
           return `${voice.mode === "hold" ? "hold" : "tap"} ${name} to dictate`

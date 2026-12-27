@@ -102,6 +102,8 @@ short press still types a space.
 | `/voice off` | Only types spaces |
 | `/voice` | Asks which of them |
 
+`/voice model` chooses the [model](#the-model).
+
 A held key is told by the system's key repeat, so recording starts about
 half a second after pressing it. The footer shows `◌ opening microphone…`
 until the microphone is open, then `● REC 0:03`: start speaking then. While
@@ -131,6 +133,21 @@ preview = false
 
 They need `media-dictate` 0.3.0.
 
+### The model
+
+`/voice model`, or **Dictation model** in the palette, lists the Whisper
+models and changes to the one you pick from the next dictation on. One that is
+not installed is downloaded if you agree, and you can go on dictating
+meanwhile. The choice is remembered on this machine, and goes before the
+settings of `media-dictate`; **Default** goes back to them. `/voice model
+small` changes without asking.
+
+`base` is the fastest. `small` takes about three times as long and gets fewer
+words wrong: half as many in Russian. The other two are slow without a GPU, so
+they do not show the words while you speak.
+[Models](https://github.com/raultov/media-transcriber-dictate#models) in the
+main README compares them.
+
 ### Another key than Space
 
 The `key` option changes it, for instance to `f8`; Space then only types
@@ -154,7 +171,8 @@ language = "es,en,ru"
 ```
 
 [Languages](https://github.com/raultov/media-transcriber-dictate#languages) in
-the main README has the commands to create the file on each system. The list needs `media-dictate` 0.2.0.
+the main README has the commands to create the file on each system. The list
+needs `media-dictate` 0.2.0.
 
 The plugin starts `media-dictate serve` the first time you dictate and keeps
 it until OpenCode exits, so the model stays loaded between dictations. How

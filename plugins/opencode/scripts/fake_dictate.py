@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A stand-in for media-dictate in the plugin checks.
 
-`serve`, the only command the plugin runs, speaks protocol version 1 with
-canned answers.
+`serve` speaks protocol version 1 with canned answers, and `models` lists some
+models and pretends to download the others.
 
 FAKE_DICTATE holds a JSON object with the behaviour, all keys optional:
 
@@ -20,7 +20,9 @@ FAKE_DICTATE holds a JSON object with the behaviour, all keys optional:
     late_final   send the final even after a cancel, as a slow server could
     chunked      write a few bytes at a time, CRLF line ends, and unknown
                  events between the known ones
-    log          a file that gets one line per server and per request
+    download     {"delay", "error"}: the seconds a model takes to download, and
+                 what goes wrong
+    log          a file that gets one line per server, request and download
 """
 
 import json
@@ -30,6 +32,8 @@ import threading
 import time
 
 TEXT = "Prueba de dictado"
+MODELS = {"base": 147951465, "small": 487601967, "medium": 1533763059, "large-v3-turbo-q5_0": 574041195}
+INSTALLED = {"base", "large-v3-turbo-q5_0"}
 
 
 class Fake:
@@ -141,9 +145,12 @@ class Fake:
         for line in sys.stdin:
             request = json.loads(line)
             kind, id = request.get("type"), request.get("id")
-            self.log(f"{kind} {id}")
             if kind == "start":
                 self.preview = request.get("preview") is True
+                self.log(" ".join([kind, id, *filter(None, [request.get("model"), "" if self.preview else "no-words"])]))
+            else:
+                self.log(f"{kind} {id}")
+            if kind == "start":
                 self.start(id)
             elif kind == "stop":
                 self.finish(id)
@@ -152,10 +159,46 @@ class Fake:
         self.log("eof")
 
 
+    def downloaded(self) -> set[str]:
+        path = self.config.get("log")
+        if not path or not os.path.exists(path):
+            return set()
+        with open(path) as log:
+            return {line.split()[1] for line in log if line.startswith("downloaded ")}
+
+    def list_models(self, as_json: bool) -> None:
+        there = INSTALLED | self.downloaded()
+        rows = [
+            {"name": name, "kind": "whisper", "size": size, "state": "installed" if name in there else "missing"}
+            for name, size in MODELS.items()
+        ]
+        rows.append({"name": "vad", "kind": "vad", "size": 885098, "state": "installed"})
+        if as_json:
+            print(json.dumps(rows))
+            return
+        for row in rows:
+            print(f"{'*' if row['name'] == 'base' else ' '} {row['name']:<20} {row['size'] >> 20:>5} MiB  {row['state']}")
+
+    def download(self, name: str) -> None:
+        how = self.config.get("download", {})
+        self.log(f"download {name}")
+        time.sleep(how.get("delay", 0))
+        if error := how.get("error"):
+            sys.exit(f"error: {error}")
+        self.log(f"downloaded {name}")
+
+
 def main() -> None:
-    if sys.argv[1:] != ["serve"]:
-        sys.exit(f"unexpected arguments: {sys.argv[1:]}")
-    Fake(json.loads(os.environ.get("FAKE_DICTATE", "{}"))).serve()
+    fake = Fake(json.loads(os.environ.get("FAKE_DICTATE", "{}")))
+    match sys.argv[1:]:
+        case ["serve"]:
+            fake.serve()
+        case ["models", "list", *rest] if rest in ([], ["--output", "json"]):
+            fake.list_models(rest != [])
+        case ["models", "download", name]:
+            fake.download(name)
+        case unexpected:
+            sys.exit(f"unexpected arguments: {unexpected}")
 
 
 if __name__ == "__main__":

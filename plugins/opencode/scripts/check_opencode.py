@@ -849,6 +849,78 @@ def check_voice_dialog(t: Tui):
     return listed and refused and t.draft() == [], {"listed": listed, "refused": refused, "draft": t.draft()}
 
 
+def started_with(t: Tui) -> str:
+    """Dictates, and tells the model the server was asked for, and whether
+    without live words."""
+    t.hold_and_say()
+    t.inserted()
+    start = [line for line in t.fake_log() if line.startswith("start ")][-1].split()
+    return " ".join(start[2:])
+
+
+def check_model_dialog(t: Tui):
+    """`/voice model` lists the models; the one picked is used from the next
+    dictation on, also after a restart, until another is."""
+    before = started_with(t)
+    t.keys("C-u")
+    t.type("/voice model")
+    t.keys("Enter")
+    screen = t.wait_for(lambda s: "Dictation model" in s, 5, "the dialog")
+    listed = all(text in screen for text in ("base", "small", "medium", "download, 465 MiB", "Default", "from the settings"))
+    t.type("turbo")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Model: large-v3-turbo-q5_0" in s, 5, "the choice")
+    picked = started_with(t)
+    t.open()
+    restarted = started_with(t)
+    t.keys("C-u")
+    t.type("/voice model default")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Model: base (from" in s, 5, "the default")
+    after = started_with(t)
+    t.keys("C-u")
+    t.type("/voice model nada")
+    t.keys("Enter")
+    refused = "There is no model nada" in t.wait_for(lambda s: "no model" in s or "Model:" in s, 5, "the refusal")
+    seen = [before, picked, restarted, after]
+    turbo = "large-v3-turbo-q5_0 no-words"
+    ok = listed and refused and seen == ["", turbo, turbo, ""]
+    return ok, {"listed": listed, "refused": refused, "models": seen, "draft": t.draft()}
+
+
+def check_model_download(t: Tui):
+    """One that is missing is downloaded if the user agrees, who goes on
+    dictating with the one before, and is used once it is there."""
+    t.type("/voice model small")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Download small?" in s, 5, "the question")
+    t.keys("Escape")
+    time.sleep(0.5)
+    declined = not any(line.startswith("download") for line in t.fake_log())
+    t.type("/voice model small")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Download small?" in s, 5, "the question")
+    t.keys("Enter")
+    t.wait_for(lambda s: "downloading small…" in s, 5, "the download")
+    meanwhile = started_with(t)
+    t.wait_for(lambda s: "Model: small" in s, 15, "the end of the download")
+    gone = "downloading" not in t.screen()
+    after = started_with(t)
+    ok = declined and gone and [meanwhile, after] == ["", "small"]
+    return ok, {"declined": declined, "gone": gone, "models": [meanwhile, after], "draft": t.draft()}
+
+
+def check_model_download_fails(t: Tui):
+    t.type("/voice model small")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Download small?" in s, 5, "the question")
+    t.keys("Enter")
+    t.wait_for(lambda s: "was not downloaded" in s, 5, "the failure")
+    told = "no route" in t.toasts()
+    model = started_with(t)
+    return told and model == "", {"told": told, "model": model, "toast": t.toasts()}
+
+
 def check_in_a_session(t: Tui):
     """The prompt of a session is another one than the start screen's."""
     t.type("hola")
@@ -980,6 +1052,9 @@ CHECKS = {
     "key-invalid": (check_key_invalid, {"options": {"key": "g"}}),
     "voice-off": (check_voice_off, {}),
     "voice-dialog": (check_voice_dialog, {}),
+    "model-dialog": (check_model_dialog, {}),
+    "model-download": (check_model_download, {"fake": {"download": {"delay": 6}}}),
+    "model-download-fails": (check_model_download_fails, {"fake": {"download": {"error": "no route to the host"}}}),
     "in-a-session": (check_in_a_session, {"sends": 1}),
     "unfocused-terminal": (check_unfocused_terminal, {"fake": {"delay": 1}}),
     "language-shown": (check_language_shown, {"fake": {"language": "ru"}}),

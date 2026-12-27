@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [0.5.0] - unreleased
+
+### Added
+
+- `/voice model`, or **Dictation model** in the palette, chooses the Whisper
+  model without leaving OpenCode, and remembers it. One that is not installed
+  is downloaded if you agree. It works with `media-dictate` 0.1.0 and later.
+
+### Fixed
+
+- The `/voice` dialog is wide enough for its descriptions.
+
 ## [0.4.2] - 2026-12-27
 
 ### Fixed
