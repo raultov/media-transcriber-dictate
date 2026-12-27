@@ -34,7 +34,7 @@ By hand:
 
 The plugin looks for `media-dictate` on PATH, then in `~/.cargo/bin` and
 Homebrew's directories. Pin a version with
-`@raultov/opencode-media-dictate@0.4.2`.
+`@raultov/opencode-media-dictate@0.5.0`.
 
 ### Update
 
