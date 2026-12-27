@@ -8,6 +8,7 @@
  * user chose; a shortcut starts and stops too. The plugin talks to `media-dictate serve`, started the first
  * time the user dictates. The microphone only opens on `start`, and the
  * footer shows «● REC» once it really is open, and then the last words heard.
+ * A while after OpenCode starts, `media-dictate` makes sure the GPU is ready.
  */
 import { Plugin } from "@opencode/plugin/tui"
 import type { DialogSelectOptions } from "@opencode/plugin/tui/context"
@@ -16,7 +17,7 @@ import { findBinary } from "./binary.js"
 import { type Editor, eraseSpaces, insertDictation } from "./draft"
 import { PLUGIN_ID } from "./id"
 import { lastWords } from "./live"
-import { type Model, downloadModel, findModel, listModels, showsLiveWords, sizeLabel, traits } from "./models"
+import { type Model, downloadModel, findModel, listModels, showsLiveWords, sizeLabel, traits, warmUp } from "./models"
 import { type DictationEvent, DictationServer } from "./server"
 import { DictationKey, type VoiceMode, dictationKey, isVoiceMode, keyName } from "./voice"
 
@@ -32,6 +33,8 @@ type Trigger = "shortcut" | "hold" | "tap"
 const RECORDING_MODE = "media-dictate.recording"
 /** How often to check whether a held key was released. */
 const RELEASE_CHECK_MS = 50
+/** When to see to the GPU: once OpenCode is up, and before anyone dictates. */
+const WARM_UP_AFTER_MS = 3_000
 
 interface VoiceChoice {
   readonly value: VoiceMode
@@ -137,10 +140,14 @@ export default Plugin.define({
     // The model picked here goes before the settings of media-dictate, and an
     // empty one leaves it to them.
     const [choice, setChoice] = context.storage.store<{ model: string }>("model", { initial: { model: "" } })
+    /** The model to ask for; undefined for the one in the settings of media-dictate. */
+    const model = () => choice.model || options.model
     /** The model being downloaded. */
     const [downloading, setDownloading] = createSignal<string>()
     /** The last model picked, while it is not in use yet. */
     let picked: string | undefined
+    /** The language of the last dictation that left no doubt about it. */
+    let previousLanguage: string | undefined
     const key = dictationKey(options.key) ?? "space"
     const name = keyName(key)
     const talk = new DictationKey(key)
@@ -232,6 +239,7 @@ export default Plugin.define({
         case "final": {
           const next = queued
           finish()
+          if (event.languageCertain) previousLanguage = event.language
           deliver(event.text, event.language, event.warnings)
           if (next) startHeld()
           break
@@ -275,9 +283,17 @@ export default Plugin.define({
       // Cancelled while the server started.
       if (current !== id) return
       const { language, device } = options
-      const model = choice.model || options.model
-      const preview = model === undefined || showsLiveWords(model)
-      server.send({ type: "start", id, language, model, device, preview })
+      const asked = model()
+      const preview = server.can("paced-preview") || asked === undefined || showsLiveWords(asked)
+      server.send({
+        type: "start",
+        id,
+        language,
+        model: asked,
+        device,
+        preview,
+        previous_language: previousLanguage,
+      })
     }
 
     const stop = () => {
@@ -398,39 +414,42 @@ export default Plugin.define({
       return answer
     }
 
-    const useModel = (model: string, instead: string | undefined) => {
+    const useModel = (chosen: string, instead: string | undefined) => {
       picked = undefined
-      const what = model === "" ? `${instead ?? "the one"} (from the settings)` : model
-      setChoice((draft) => void (draft.model = model)).then(
-        () => toast(`Model: ${what}`, "success"),
+      const what = chosen === "" ? `${instead ?? "the one"} (from the settings)` : chosen
+      setChoice((draft) => void (draft.model = chosen)).then(
+        () => {
+          toast(`Model: ${what}`, "success")
+          warmUp(options.binary, model())
+        },
         (error: unknown) => toast(`The model could not be saved: ${String(error)}`, "error"),
       )
     }
 
-    /** Asks, and downloads `model`. Returns whether it is there, and still wanted. */
-    const fetchModel = async ({ name: model, size }: Model): Promise<boolean> => {
+    /** Asks, and downloads the model. Returns whether it is there, and still wanted. */
+    const fetchModel = async ({ name: wanted, size }: Model): Promise<boolean> => {
       if (downloading() !== undefined) {
         toast(`Still downloading ${downloading()}: wait for it to end`, "error")
         return false
       }
       const agreed = await context.ui.dialog.confirm({
-        title: `Download ${model}?`,
+        title: `Download ${wanted}?`,
         message: `${sizeLabel(size)} from Hugging Face, only once. You can go on dictating meanwhile.`,
         label: { confirm: "Download", cancel: "Cancel" },
       })
       if (!agreed) return false
-      picked = model
-      setDownloading(model)
+      picked = wanted
+      setDownloading(wanted)
       try {
-        await downloadModel(options.binary, model)
+        await downloadModel(options.binary, wanted)
       } catch (error) {
-        toast(`${model} was not downloaded: ${startFailure(options.binary, error)}`, "error")
+        toast(`${wanted} was not downloaded: ${startFailure(options.binary, error)}`, "error")
         return false
       } finally {
         setDownloading(undefined)
       }
-      if (picked === model) return true
-      toast(`${model} is installed`, "success")
+      if (picked === wanted) return true
+      toast(`${wanted} is installed`, "success")
       return false
     }
 
@@ -441,32 +460,33 @@ export default Plugin.define({
       })
       if (!models) return
       const instead = options.model ?? models.inSettings
-      let model: string | undefined
+      const gpu = models.known.some((known) => known.onGpu)
+      let chosen: string | undefined
       if (asked === "") {
-        model = await ask({
+        chosen = await ask({
           title: "Dictation model",
           options: [
-            ...models.known.map(({ name: title, size, installed }) => ({
+            ...models.known.map(({ name: title, size, installed, onGpu }) => ({
               value: title,
               title,
-              description: traits(title),
-              footer: installed ? "installed" : `download, ${sizeLabel(size)}`,
+              description: traits(title, gpu),
+              footer: installed ? `installed${onGpu ? ", on the GPU" : ""}` : `download, ${sizeLabel(size)}`,
             })),
             { value: "", title: "Default", description: `${instead ?? "the one"}, from the settings` },
           ],
           current: choice.model,
         })
       } else {
-        model = asked === "default" ? "" : findModel(models.known, asked)?.name
-        if (model === undefined) {
+        chosen = asked === "default" ? "" : findModel(models.known, asked)?.name
+        if (chosen === undefined) {
           const names = models.known.map((known) => known.name).join(", ")
           toast(`There is no model ${asked}: use ${names} or default`, "error")
         }
       }
-      if (model === undefined) return
-      const missing = models.known.find((known) => known.name === model && !known.installed)
+      if (chosen === undefined) return
+      const missing = models.known.find((known) => known.name === chosen && !known.installed)
       if (missing && !(await fetchModel(missing))) return
-      useModel(model, instead)
+      useModel(chosen, instead)
     }
 
     /**
@@ -630,11 +650,14 @@ export default Plugin.define({
       }
     })
 
+    const warmUpLater = setTimeout(() => warmUp(options.binary, model()), WARM_UP_AFTER_MS)
+
     if (dictationKey(options.key) === undefined) {
       toast(`The "key" option does not take "${options.key}": use space or a function key, such as f8`, "error")
     }
 
     return () => {
+      clearTimeout(warmUpLater)
       finish()
       context.renderer.keyInput.off("keypress", onOtherKey)
       server.dispose()

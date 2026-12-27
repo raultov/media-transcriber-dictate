@@ -5,6 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [0.6.0] - unreleased
+
+### Added
+
+- With `media-dictate` 0.4.0, dictations use the GPU where it is faster than
+  the CPU, and the plugin has it ready before you dictate: it runs
+  `media-dictate warm-up` in the background when OpenCode starts and when you
+  choose a model. With an earlier `media-dictate`, nothing changes.
+- `/voice model` says which models use the GPU, and then does not call the
+  larger ones slow.
+- The words you say are shown while you speak with any model that is fast
+  enough on this machine: `media-dictate` 0.4.0 knows which.
+
+### Fixed
+
+- Short dictations keep the language of the ones before also after a pause of
+  10 minutes, when `media-dictate` 0.4.0 starts again.
+
 ## [0.5.0] - 2026-12-27
 
 ### Added

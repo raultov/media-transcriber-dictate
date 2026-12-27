@@ -34,7 +34,7 @@ By hand:
 
 The plugin looks for `media-dictate` on PATH, then in `~/.cargo/bin` and
 Homebrew's directories. Pin a version with
-`@raultov/opencode-media-dictate@0.5.0`.
+`@raultov/opencode-media-dictate@0.6.0`.
 
 ### Update
 
@@ -123,8 +123,9 @@ footer:
 
 They are a quick look, with more mistakes than the text you will get: when you
 stop, the whole recording is transcribed again and only that goes into the
-prompt. They cost about one CPU core while you speak, and turn themselves off
-on a machine too slow for them. To never see them, put this in
+prompt. Without a [GPU](#the-gpu) they cost about one CPU core while you speak,
+and turn themselves off on a machine too slow for them. To never see them, put
+this in
 `~/.config/media-transcriber-dictate/config.toml`:
 
 ```toml
@@ -142,11 +143,24 @@ meanwhile. The choice is remembered on this machine, and goes before the
 settings of `media-dictate`; **Default** goes back to them. `/voice model
 small` changes without asking.
 
-`base` is the fastest. `small` takes about three times as long and gets fewer
-words wrong: half as many in Russian. The other two are slow without a GPU, so
-they do not show the words while you speak.
+On the CPU, `base` is the fastest. `small` takes about three times as long and
+gets fewer words wrong: half as many in Russian. The other two are slow, so
+they do not show the words while you speak. With a [GPU](#the-gpu) that is
+faster, the wait is no reason to choose: `large-v3-turbo-q5_0` makes the fewest
+mistakes, and takes a third of a second on an RTX 4060 Ti.
 [Models](https://github.com/raultov/media-transcriber-dictate#models) in the
 main README compares them.
+
+### The GPU
+
+Since 0.4.0, `media-dictate` transcribes on the GPU where it is faster than the
+CPU, and there is nothing to set. The plugin gets it ready beforehand: a few
+seconds after OpenCode starts, and when you choose a model, it has
+`media-dictate` try the model on the GPU, in the background. That takes about
+10 s, once for each model; until it is done, you dictate on the CPU.
+`/voice model` says which models use the GPU, and `media-dictate doctor`, why.
+[GPU](https://github.com/raultov/media-transcriber-dictate#gpu) in the main
+README has the rest.
 
 ### Another key than Space
 
@@ -174,8 +188,9 @@ language = "es,en,ru"
 the main README has the commands to create the file on each system. The list
 needs `media-dictate` 0.2.0.
 
-The plugin starts `media-dictate serve` the first time you dictate and keeps
-it until OpenCode exits, so the model stays loaded between dictations. How
+The plugin starts `media-dictate serve` the first time you dictate, and the
+model stays loaded between dictations. After 10 minutes without one it ends,
+to free the memory, and the next dictation starts it again. How
 the text gets into the draft, the checked scenarios and the known limitations
 are in [`docs/opencode-compatibility.md`](../../docs/opencode-compatibility.md);
 the protocol is in [`docs/serve-protocol.md`](../../docs/serve-protocol.md).

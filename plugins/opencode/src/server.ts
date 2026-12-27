@@ -1,7 +1,7 @@
 /**
  * The `media-dictate serve` child process: started the first time the user
- * dictates, kept for the rest of the session so the model stays loaded, and
- * started again if it dies.
+ * dictates and kept, so the model stays loaded. It ends when it is not used
+ * for a while, or if it dies, and the next dictation starts it again.
  */
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process"
 import { LineReader, PROTOCOL, type Request, type ServerEvent, parseEvent } from "./protocol"
@@ -17,6 +17,7 @@ export class DictationServer {
   private child: ChildProcessWithoutNullStreams | undefined
   private ready: Promise<void> | undefined
   private stderr = ""
+  private capabilities: readonly string[] = []
 
   constructor(
     private readonly binary: string,
@@ -30,6 +31,11 @@ export class DictationServer {
   start(): Promise<void> {
     this.ready ??= this.spawn()
     return this.ready
+  }
+
+  /** Whether the server that is ready has this one of the protocol's capabilities. */
+  can(capability: string): boolean {
+    return this.capabilities.includes(capability)
   }
 
   send(request: Request): void {
@@ -76,8 +82,10 @@ export class DictationServer {
       const handle = (line: string) => {
         const event = parseEvent(line)
         if (event === null) return
-        if (event.type === "ready") settle()
-        else if (event.type === "incompatible")
+        if (event.type === "ready") {
+          this.capabilities = event.capabilities
+          settle()
+        } else if (event.type === "incompatible")
           settle(new Error(`${this.binary} speaks protocol ${String(event.version)}; this plugin needs ${PROTOCOL}`))
         else if (settled && this.child === child) this.onEvent(event)
       }

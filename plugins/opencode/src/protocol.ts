@@ -16,13 +16,15 @@ export type Request =
       readonly device?: string
       /** Send the words while they are said. Servers before 0.3.0 ignore it. */
       readonly preview?: boolean
+      /** The last one that left no doubt, for a server that has just started. */
+      readonly previous_language?: string
     }
   | { readonly type: "stop"; readonly id: string }
   | { readonly type: "cancel"; readonly id: string }
 
 /** What the server reports. Every accepted start ends in one `final`, `cancelled` or `error`. */
 export type ServerEvent =
-  | { readonly type: "ready"; readonly version: string }
+  | { readonly type: "ready"; readonly version: string; readonly capabilities: readonly string[] }
   | { readonly type: "incompatible"; readonly version: unknown }
   | { readonly type: "recording"; readonly id: string; readonly device: string }
   /** The last words so far. The next one replaces it, and only the `final` counts. */
@@ -34,6 +36,8 @@ export type ServerEvent =
       readonly text: string
       /** The language of the text, when the server knows it. */
       readonly language: string | undefined
+      /** Whether that is beyond doubt. */
+      readonly languageCertain: boolean
       readonly warnings: readonly string[]
     }
   | { readonly type: "cancelled"; readonly id: string }
@@ -70,6 +74,11 @@ type Fields = Readonly<Record<string, unknown>>
 const text = (fields: Fields, key: string): string | undefined =>
   typeof fields[key] === "string" ? (fields[key] as string) : undefined
 
+const strings = (fields: Fields, key: string): string[] => {
+  const value = fields[key]
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
+}
+
 /**
  * One line from the server as an event, or `null` when it is not one this
  * plugin knows: unknown types and fields are ignored, as the protocol asks.
@@ -90,7 +99,7 @@ export function parseEvent(line: string): ServerEvent | null {
   const id = text(fields, "id")
   switch (type) {
     case "ready":
-      return { type, version: text(fields, "version") ?? "?" }
+      return { type, version: text(fields, "version") ?? "?", capabilities: strings(fields, "capabilities") }
     case "recording":
       return id === undefined ? null : { type, id, device: text(fields, "device") ?? "" }
     case "partial": {
@@ -102,10 +111,14 @@ export function parseEvent(line: string): ServerEvent | null {
     case "final": {
       const said = text(fields, "text")
       if (id === undefined || said === undefined) return null
-      const warnings = Array.isArray(fields.warnings)
-        ? fields.warnings.filter((w): w is string => typeof w === "string")
-        : []
-      return { type, id, text: said, language: text(fields, "language"), warnings }
+      return {
+        type,
+        id,
+        text: said,
+        language: text(fields, "language"),
+        languageCertain: fields.language_certain === true,
+        warnings: strings(fields, "warnings"),
+      }
     }
     case "cancelled":
       return id === undefined ? null : { type, id }

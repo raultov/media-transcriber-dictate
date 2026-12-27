@@ -6,9 +6,9 @@ the text into the prompt, and which OpenCode versions it has been checked on.
 ## How a dictation runs
 
 1. The first time the user dictates, the plugin starts `media-dictate serve`
-   as its child, with no shell, and keeps it for the session so the model
-   stays loaded. They talk in JSON lines: see
-   [`serve-protocol.md`](serve-protocol.md).
+   as its child, with no shell, and keeps it so the model stays loaded. It
+   ends after 10 minutes without a dictation, and the next one starts it
+   again. They talk in JSON lines: see [`serve-protocol.md`](serve-protocol.md).
 2. Holding Space, a tap on it or `<leader>d` send `start`. The footer says
    `◌ opening microphone…` until the server answers `recording`, then
    `● REC 0:03`: the microphone really is open, and the user can speak. The
@@ -26,6 +26,12 @@ never sends the draft before the dictation is in it. When OpenCode exits,
 the server's stdin closes, and it closes the microphone and exits too. Two
 OpenCode sessions each run their own server; under PipeWire both can record
 from the same microphone at once.
+
+Three seconds after OpenCode starts, and after `/voice model` changes the
+model, the plugin runs `media-dictate warm-up` on its own, out of the
+terminal's reach, and does not wait for it. It tries the GPU with the model
+once; when there is nothing to try, it ends in some 0.2 s. `media-dictate`
+before 0.4.0 refuses the command, and nothing else happens.
 
 ## Space as the dictation key
 
@@ -164,7 +170,10 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `key-invalid` | `key: "g"`: refused with a message, and Space dictates |
 | `voice-off` | `/voice off`: a held Space types spaces; `<leader>d` still dictates |
 | `voice-dialog` | `/voice` asks; the choice survives a restart; `/voice nada` is refused |
-| `model-dialog` | `/voice model` lists the models; the one picked is used from the next dictation on, also after a restart, and without live words if it is too slow for them. `default` goes back; `nada` is refused |
+| `model-dialog` | `/voice model` lists the models; the one picked is used from the next dictation on, also after a restart. `default` goes back; `nada` is refused |
+| `model-old-server` | With a server from before 0.4.0, a model too slow for the live words is used without them |
+| `gpu` | The GPU is tried when OpenCode starts and with the model just picked, and starts no server. The dialog says which models use it, and calls none slow |
+| `previous-language` | Each `start` says the language of the last dictation that left no doubt, also to a server that has just replaced another |
 | `model-download` | One that is missing is downloaded only if the user agrees; dictation goes on with the one before, and changes when the download ends |
 | `model-download-fails` | The notice says why, and the model stays as it was |
 | `in-a-session` | The same in a session's prompt, which is not the start screen's |

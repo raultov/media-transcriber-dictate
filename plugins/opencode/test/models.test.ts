@@ -1,13 +1,29 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { downloadModel, findModel, listModels, parseModels, showsLiveWords, sizeLabel } from "../src/models.ts"
+import {
+  downloadModel,
+  findModel,
+  listModels,
+  parseModels,
+  showsLiveWords,
+  sizeLabel,
+  traits,
+  warmUp,
+} from "../src/models.ts"
 
-const row = (name: string, state: string, kind = "whisper") => ({ name, kind, state, size: 147_951_465, path: null })
+const row = (name: string, state: string, kind = "whisper", gpu: boolean | null = null) => ({
+  name,
+  kind,
+  state,
+  size: 147_951_465,
+  path: null,
+  gpu,
+})
 const JSON_LIST = JSON.stringify([
-  row("base", "installed"),
+  row("base", "installed", "whisper", true),
   row("small", "missing"),
   row("medium", "corrupt"),
   row("large-v3-turbo-q5_0", "verified"),
@@ -33,6 +49,12 @@ describe("parseModels", () => {
     )
   })
 
+  test("which use the GPU: none, before media-dictate 0.4.0", () => {
+    const onGpu = (list: string) => parseModels(list, "").known.filter((model) => model.onGpu)
+    assert.deepEqual(onGpu(JSON_LIST).map((model) => model.name), ["base"])
+    assert.deepEqual(onGpu(JSON_LIST.replaceAll(/,"gpu":\w+/g, "")), [])
+  })
+
   test("the one in the settings, unless it is a file of the user's", () => {
     assert.equal(models.inSettings, "base")
     assert.equal(parseModels(JSON_LIST, TEXT_LIST.replace("*", " ")).inSettings, undefined)
@@ -54,6 +76,14 @@ test("no live words with a model too slow for them", () => {
   const { known } = parseModels(JSON_LIST, TEXT_LIST)
   assert.deepEqual(known.filter((model) => showsLiveWords(model.name)).map((model) => model.name), ["base", "small"])
   assert.equal(showsLiveWords("/home/u/my-model.bin"), true)
+})
+
+test("the wait is no reason to choose a model with a GPU", () => {
+  const { known } = parseModels(JSON_LIST, TEXT_LIST)
+  const slow = (gpu: boolean) => known.filter((model) => /slow|wait/.test(traits(model.name, gpu) ?? "slow"))
+  assert.deepEqual(slow(false).map((model) => model.name), ["small", "medium", "large-v3-turbo-q5_0"])
+  assert.deepEqual(slow(true), [])
+  assert.equal(traits("my-model.bin", true), undefined)
 })
 
 test("sizeLabel", () => {
@@ -89,8 +119,21 @@ describe("running media-dictate", { skip: process.platform === "win32" }, () => 
   test("a download ends well", () =>
     withBinary('[ "$*" = "models download small" ]', (binary) => downloadModel(binary, "small")))
 
+  test("tries the GPU with a model, or with the one in the settings", () =>
+    withBinary('echo "$*" >> "$0.log"; exit 2', async (binary) => {
+      const said = () => (existsSync(`${binary}.log`) ? readFileSync(`${binary}.log`, "utf8").split("\n").sort() : [])
+      warmUp(binary, "small")
+      warmUp(binary, undefined)
+      const until = Date.now() + 5_000
+      while (said().length < 3 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.deepEqual(said(), ["", "warm-up", "warm-up --model small"])
+    }))
+
   test("a binary that is not there", async () => {
     await assert.rejects(listModels("/nonexistent/media-dictate"), { code: "ENOENT" })
     await assert.rejects(downloadModel("/nonexistent/media-dictate", "small"), { code: "ENOENT" })
+    // Nobody waits for it, and it must not take OpenCode down.
+    warmUp("/nonexistent/media-dictate", undefined)
+    await new Promise((resolve) => setTimeout(resolve, 50))
   })
 })

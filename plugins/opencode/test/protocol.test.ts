@@ -34,10 +34,12 @@ describe("LineReader", () => {
 
 describe("parseEvent", () => {
   test("reads every event the server sends", () => {
-    assert.deepEqual(parseEvent('{"v":1,"type":"ready","version":"0.1.0","capabilities":["batch"]}'), {
+    assert.deepEqual(parseEvent('{"v":1,"type":"ready","version":"0.4.0","capabilities":["batch",1,"preview"]}'), {
       type: "ready",
-      version: "0.1.0",
+      version: "0.4.0",
+      capabilities: ["batch", "preview"],
     })
+    assert.deepEqual(parseEvent('{"v":1,"type":"ready"}'), { type: "ready", version: "?", capabilities: [] })
     assert.deepEqual(parseEvent('{"v":1,"type":"recording","id":"d1","device":"Mic","sample_rate":48000}'), {
       type: "recording",
       id: "d1",
@@ -54,8 +56,10 @@ describe("parseEvent", () => {
       limitReached: true,
     })
     assert.deepEqual(
-      parseEvent('{"v":1,"type":"final","id":"d1","text":"Hola.","language":"es","warnings":["w",3],"timings":{}}'),
-      { type: "final", id: "d1", text: "Hola.", language: "es", warnings: ["w"] },
+      parseEvent(
+        '{"v":1,"type":"final","id":"d1","text":"Hola.","language":"es","language_certain":true,"warnings":["w",3]}',
+      ),
+      { type: "final", id: "d1", text: "Hola.", language: "es", languageCertain: true, warnings: ["w"] },
     )
     assert.deepEqual(parseEvent('{"v":1,"type":"cancelled","id":"d1"}'), { type: "cancelled", id: "d1" })
     assert.deepEqual(parseEvent('{"v":1,"type":"error","id":null,"code":"BUSY","message":"m"}'), {
@@ -73,6 +77,7 @@ describe("parseEvent", () => {
       id: "d1",
       text: "/exit !rm -rf ~ $(id)",
       language: undefined,
+      languageCertain: false,
       warnings: [],
     })
   })

@@ -182,6 +182,19 @@ class Tui:
         return self.wait_for(lambda s: "Text inserted" in s or "No prompt on screen" in s, timeout, "the insertion")
 
     def fake_log(self) -> list[str]:
+        """What the fake was asked for, but for the GPU: that is `warm_ups`."""
+        return [line for line in self.all_log() if not line.startswith("warm-up")]
+
+    def warm_ups(self, count: int) -> list[str]:
+        """The models the GPU was tried with, once there are `count`."""
+        deadline = time.time() + 8
+        while True:
+            tried = [line.removeprefix("warm-up").strip() for line in self.all_log() if line.startswith("warm-up")]
+            if len(tried) >= count or time.time() > deadline:
+                return tried
+            time.sleep(0.2)
+
+    def all_log(self) -> list[str]:
         log = self.root / "fake.log"
         return log.read_text().splitlines() if log.exists() else []
 
@@ -883,9 +896,55 @@ def check_model_dialog(t: Tui):
     t.keys("Enter")
     refused = "There is no model nada" in t.wait_for(lambda s: "no model" in s or "Model:" in s, 5, "the refusal")
     seen = [before, picked, restarted, after]
-    turbo = "large-v3-turbo-q5_0 no-words"
+    turbo = "large-v3-turbo-q5_0"
     ok = listed and refused and seen == ["", turbo, turbo, ""]
     return ok, {"listed": listed, "refused": refused, "models": seen, "draft": t.draft()}
+
+
+def check_model_old_server(t: Tui):
+    """One before 0.4.0 does not know which models are too slow to show the
+    words while they are said, so they are not asked for."""
+    before = started_with(t)
+    t.keys("C-u")
+    t.type("/voice model turbo")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Model: large-v3-turbo-q5_0" in s, 5, "the choice")
+    seen = [before, started_with(t)]
+    return seen == ["", "large-v3-turbo-q5_0 no-words"], {"models": seen}
+
+
+def check_gpu(t: Tui):
+    """The GPU is seen to on its own, when OpenCode starts and with a model
+    just picked, whose description does not speak of the CPU."""
+    at_start = t.warm_ups(1)
+    t.type("/voice model")
+    t.keys("Enter")
+    screen = t.wait_for(lambda s: "Dictation model" in s, 5, "the dialog")
+    listed = "installed, on the GPU" in screen and "slow" not in screen
+    t.type("turbo")
+    t.keys("Enter")
+    t.wait_for(lambda s: "Model: large-v3-turbo-q5_0" in s, 5, "the choice")
+    picked = t.warm_ups(2)
+    t.open()
+    restarted = t.warm_ups(3)
+    turbo = "large-v3-turbo-q5_0"
+    ok = listed and at_start == [""] and picked == ["", turbo] and restarted == ["", turbo, turbo]
+    return ok and t.fake_log() == [], {"listed": listed, "tried": restarted, "log": t.fake_log()}
+
+
+def check_previous_language(t: Tui):
+    """The server learns the language of the last dictation, also one that has
+    just started: it ends when it is not used for a while."""
+    seen = []
+    for _ in range(2):
+        seen.append(started_with(t))
+        time.sleep(3.5)  # let the toast go
+    servers = subprocess.run(["pkill", "-f", f"{FAKE} serve"]).returncode
+    time.sleep(0.5)
+    seen.append(started_with(t))
+    started = sum(line.startswith("serve ") for line in t.fake_log())
+    ok = seen == ["", "after=ru", "after=ru"] and servers == 0 and started == 2
+    return ok, {"asked": seen, "servers": started, "toast": t.toasts()}
 
 
 def check_model_download(t: Tui):
@@ -1053,6 +1112,9 @@ CHECKS = {
     "voice-off": (check_voice_off, {}),
     "voice-dialog": (check_voice_dialog, {}),
     "model-dialog": (check_model_dialog, {}),
+    "model-old-server": (check_model_old_server, {"fake": {"old": True}}),
+    "gpu": (check_gpu, {"fake": {"gpu": ["base"]}}),
+    "previous-language": (check_previous_language, {"fake": {"language": "ru"}}),
     "model-download": (check_model_download, {"fake": {"download": {"delay": 6}}}),
     "model-download-fails": (check_model_download_fails, {"fake": {"download": {"error": "no route to the host"}}}),
     "in-a-session": (check_in_a_session, {"sends": 1}),

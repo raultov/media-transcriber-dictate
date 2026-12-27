@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """A stand-in for media-dictate in the plugin checks.
 
-`serve` speaks protocol version 1 with canned answers, and `models` lists some
-models and pretends to download the others.
+`serve` speaks protocol version 1 with canned answers, `models` lists some
+models and pretends to download the others, and `warm-up` only takes note.
 
 FAKE_DICTATE holds a JSON object with the behaviour, all keys optional:
 
     text         the final text (default "Prueba de dictado")
     language     the final's language (default none)
+    certain      whether that is beyond doubt (default true)
+    old          answer as media-dictate 0.3.0, which leaves it to the client
+                 whether to ask for live words
+    gpu          the models that use the GPU
     partials     the words sent while recording, one every 0.6 s, to a client
                  that asks for them
     warnings     the final's warnings
@@ -22,7 +26,8 @@ FAKE_DICTATE holds a JSON object with the behaviour, all keys optional:
                  events between the known ones
     download     {"delay", "error"}: the seconds a model takes to download, and
                  what goes wrong
-    log          a file that gets one line per server, request and download
+    log          a file that gets one line per server, request, download and
+                 warm-up
 """
 
 import json
@@ -122,6 +127,7 @@ class Fake:
             id=id,
             text=self.config.get("text", TEXT),
             language=self.config.get("language"),
+            language_certain=self.config.get("certain", True),
             audio_secs=2.0,
             model="ggml-fake.bin",
             vad=True,
@@ -141,13 +147,16 @@ class Fake:
 
     def serve(self) -> None:
         self.log(f"serve {os.getpid()}")
-        self.emit(type="ready", version="fake", capabilities=["batch", "cancel", "preview"])
+        paced = [] if self.config.get("old") else ["paced-preview"]
+        self.emit(type="ready", version="fake", capabilities=["batch", "cancel", "preview", *paced])
         for line in sys.stdin:
             request = json.loads(line)
             kind, id = request.get("type"), request.get("id")
             if kind == "start":
                 self.preview = request.get("preview") is True
-                self.log(" ".join([kind, id, *filter(None, [request.get("model"), "" if self.preview else "no-words"])]))
+                previous = request.get("previous_language")
+                told = [request.get("model"), "" if self.preview else "no-words", previous and f"after={previous}"]
+                self.log(" ".join([kind, id, *filter(None, told)]))
             else:
                 self.log(f"{kind} {id}")
             if kind == "start":
@@ -169,7 +178,13 @@ class Fake:
     def list_models(self, as_json: bool) -> None:
         there = INSTALLED | self.downloaded()
         rows = [
-            {"name": name, "kind": "whisper", "size": size, "state": "installed" if name in there else "missing"}
+            {
+                "name": name,
+                "kind": "whisper",
+                "size": size,
+                "state": "installed" if name in there else "missing",
+                "gpu": True if name in self.config.get("gpu", []) else None,
+            }
             for name, size in MODELS.items()
         ]
         rows.append({"name": "vad", "kind": "vad", "size": 885098, "state": "installed"})
@@ -197,6 +212,8 @@ def main() -> None:
             fake.list_models(rest != [])
         case ["models", "download", name]:
             fake.download(name)
+        case ["warm-up", *rest] if rest == [] or rest[0] == "--model":
+            fake.log(" ".join(["warm-up", *rest[1:]]))
         case unexpected:
             sys.exit(f"unexpected arguments: {unexpected}")
 
