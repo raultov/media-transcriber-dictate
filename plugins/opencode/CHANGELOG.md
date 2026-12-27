@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [0.4.1] - 2026-12-27
+
+### Fixed
+
+- On Windows, `npx @raultov/opencode-media-dictate` installs `media-dictate`
+  with its PowerShell installer. It used npm, which leaves no `.exe` on PATH,
+  so the plugin could not find it.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added
