@@ -162,7 +162,7 @@ test("dictationKey takes Space and the function keys only", () => {
 })
 
 test("keyName", () => {
-  assert.deepEqual(["space", "f8", "ctrl+f8"].map(keyName), ["Espacio", "F8", "Ctrl+F8"])
+  assert.deepEqual(["space", "f8", "ctrl+f8"].map(keyName), ["Space", "F8", "Ctrl+F8"])
 })
 
 test("isVoiceMode", () => {

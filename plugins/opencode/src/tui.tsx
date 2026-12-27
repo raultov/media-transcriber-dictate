@@ -39,13 +39,13 @@ interface VoiceChoice {
 
 /** What `/voice` offers for the dictation key called `name`. */
 const voiceModes = (name: string, quiet: boolean): readonly VoiceChoice[] => [
-  { value: "hold", title: `Mantener ${name}`, description: "habla mientras pulsas y suelta para insertar" },
+  { value: "hold", title: `Hold ${name}`, description: "speak while you hold it, release to insert" },
   {
     value: "tap",
-    title: `Tocar ${name}`,
-    description: `${quiet ? "" : "con el prompt vacío, "}un toque empieza y otro termina`,
+    title: `Tap ${name}`,
+    description: `${quiet ? "" : "on an empty prompt, "}one tap starts and another stops`,
   },
-  { value: "off", title: "Desactivar", description: quiet ? `${name} no dicta` : "Espacio solo escribe espacios" },
+  { value: "off", title: "Off", description: quiet ? `${name} does not dictate` : "Space only types spaces" },
 ]
 
 interface Options {
@@ -84,15 +84,11 @@ function readOptions(raw: Readonly<Record<string, unknown>>): Options {
 function describe(code: string, message: string): string {
   switch (code) {
     case "DEVICE_BUSY":
-      return "El micrófono está en uso por otro programa"
+      return "Another program is using the microphone"
     case "DEVICE_LOST":
-      return "Se perdió el micrófono durante la grabación; no se guardó nada"
+      return "The microphone was lost while recording; nothing was inserted"
     case "AUDIO_OVERRUN":
-      return "Se perdió audio durante la grabación; no se guardó nada"
-    case "MIC_DENIED":
-      return `Acceso al micrófono denegado: ${message}`
-    case "NO_DEVICE":
-      return `No hay micrófono: ${message}`
+      return "Some audio was lost while recording; nothing was inserted"
     default:
       return message
   }
@@ -101,15 +97,15 @@ function describe(code: string, message: string): string {
 /** Why the server could not start, and what to do about it. */
 function startFailure(binary: string, error: unknown): string {
   if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-    return `No se encuentra ${binary} (ENOENT): instala media-dictate o ajusta la opción "binary" del plugin`
+    return `${binary} was not found (ENOENT): install media-dictate or set the "binary" option of the plugin`
   }
   return error instanceof Error ? error.message : String(error)
 }
 
-/** The language of a dictation as the user reads it: `ru` is «ruso». */
+/** The language of a dictation as the user reads it: `ru` is «Russian». */
 function languageName(code: string): string {
   try {
-    return new Intl.DisplayNames(["es"], { type: "language" }).of(code)?.toLowerCase() ?? code
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code
   } catch {
     return code
   }
@@ -153,7 +149,7 @@ export default Plugin.define({
     let target: (Editor & { readonly isDestroyed: boolean }) | null = null
 
     const toast = (message: string, variant: "info" | "success" | "error" = "info") =>
-      context.ui.toast.show({ title: "Dictado", message, variant, duration: variant === "error" ? 6000 : 3000 })
+      context.ui.toast.show({ title: "Dictation", message, variant, duration: variant === "error" ? 6000 : 3000 })
 
     const stopTicker = () => {
       if (ticker !== undefined) clearInterval(ticker)
@@ -189,22 +185,22 @@ export default Plugin.define({
     const deliver = (text: string, language: string | undefined, warnings: readonly string[]) => {
       if (warnings.length > 0) toast(warnings.join(". "))
       if (text.trim() === "") {
-        toast("No se detectó voz: no se inserta nada")
+        toast("No speech detected: nothing was inserted")
         return
       }
       if (promptMode() === "shell") {
-        toast("El prompt ha pasado a modo shell: no se inserta el dictado", "error")
+        toast("The prompt is in shell mode now: the dictation was not inserted", "error")
         return
       }
       // The prompt it started from, even under a dialog; the one on screen if
       // the user has gone to another session meanwhile.
       const editor = target && !target.isDestroyed ? target : promptEditor()
       if (!editor) {
-        toast("No hay un prompt a la vista: no se insertó el dictado", "error")
+        toast("No prompt on screen: the dictation was not inserted", "error")
         return
       }
       insertDictation(editor, text)
-      toast(language ? `Texto insertado · ${languageName(language)}` : "Texto insertado", "success")
+      toast(language ? `Text inserted · ${languageName(language)}` : "Text inserted", "success")
     }
 
     const onEvent = (event: DictationEvent) => {
@@ -222,7 +218,7 @@ export default Plugin.define({
         case "processing":
           stopTicker()
           setPhase("transcribing")
-          if (event.limitReached) toast("Se alcanzó el límite de grabación: transcribiendo")
+          if (event.limitReached) toast("Recording limit reached: transcribing")
           break
         case "final": {
           const next = queued
@@ -244,12 +240,12 @@ export default Plugin.define({
     const server = new DictationServer(options.binary, onEvent, (reason) => {
       if (phase() === "idle") return
       finish()
-      toast(`media-dictate se cerró (${reason}); no se insertó nada`, "error")
+      toast(`media-dictate stopped (${reason}); nothing was inserted`, "error")
     })
 
     const start = async (by: Trigger) => {
       if (promptMode() === "shell") {
-        toast("El dictado no se usa en modo shell: sal con Esc y vuelve a intentarlo", "error")
+        toast("Dictation does not work in shell mode: leave it with Esc and try again", "error")
         return
       }
       const id = `d${++counter}`
@@ -280,7 +276,7 @@ export default Plugin.define({
       setPhase("transcribing")
     }
 
-    const cancel = (why = "Dictado cancelado") => {
+    const cancel = (why = "Dictation cancelled") => {
       if (phase() === "idle") return
       const id = current
       finish()
@@ -297,10 +293,10 @@ export default Plugin.define({
           stop()
           break
         case "starting":
-          toast("Abriendo el micrófono…")
+          toast("Opening the microphone…")
           break
         case "transcribing":
-          toast("Transcribiendo…")
+          toast("Transcribing…")
           break
       }
     }
@@ -309,7 +305,7 @@ export default Plugin.define({
     const release = () => {
       stopReleaseCheck()
       if (queued) queued = false
-      else if (phase() === "starting") cancel(`Muy corto: mantén ${name} mientras hablas`)
+      else if (phase() === "starting") cancel(`Too short: hold ${name} while you speak`)
       else stop()
     }
 
@@ -379,8 +375,8 @@ export default Plugin.define({
     const setVoiceMode = (mode: VoiceMode) => {
       const chosen = modes.find((m) => m.value === mode)
       setVoice((draft) => void (draft.mode = mode)).then(
-        () => toast(`Voz: ${chosen?.title.charAt(0).toLowerCase()}${chosen?.title.slice(1)} (${chosen?.description})`, "success"),
-        (error: unknown) => toast(`No se pudo guardar el modo de voz: ${String(error)}`, "error"),
+        () => toast(`Voice: ${chosen?.title.charAt(0).toLowerCase()}${chosen?.title.slice(1)} (${chosen?.description})`, "success"),
+        (error: unknown) => toast(`The voice mode could not be saved: ${String(error)}`, "error"),
       )
     }
 
@@ -392,11 +388,11 @@ export default Plugin.define({
         return
       }
       if (asked !== "") {
-        toast(`/voice ${asked} no existe: usa hold, tap u off`, "error")
+        toast(`/voice ${asked} does not exist: use hold, tap or off`, "error")
         return
       }
       const mode = await context.ui.dialog.select<VoiceMode>({
-        title: `Dictar con ${name}`,
+        title: `Dictate with ${name}`,
         options: modes,
         current: voice.mode,
       })
@@ -408,8 +404,8 @@ export default Plugin.define({
       commands: [
         {
           id: "media-dictate.toggle",
-          title: "Dictar",
-          group: "Dictado",
+          title: "Dictate",
+          group: "Dictation",
           bind: options.bind,
           palette: true,
           slash: { name: "dictate" },
@@ -417,8 +413,8 @@ export default Plugin.define({
         },
         {
           id: "media-dictate.voice",
-          title: `Modo de voz: dictar con ${name}`,
-          group: "Dictado",
+          title: `Voice mode: dictate with ${name}`,
+          group: "Dictation",
           palette: true,
           slash: { name: "voice", arguments: true },
           run: chooseVoiceMode,
@@ -444,28 +440,28 @@ export default Plugin.define({
       commands: [
         // Only stops a recording: while the microphone opens or the text is
         // on its way, Enter does nothing rather than send the draft.
-        { id: "media-dictate.stop", title: "Parar el dictado", bind: "return", run: stop },
-        { id: "media-dictate.cancel", title: "Cancelar el dictado", bind: "escape", run: () => cancel() },
+        { id: "media-dictate.stop", title: "Stop the dictation", bind: "return", run: stop },
+        { id: "media-dictate.cancel", title: "Cancel the dictation", bind: "escape", run: () => cancel() },
       ],
     }))
 
     const howToStop: Record<Trigger, string> = {
-      shortcut: "Intro acaba",
-      hold: "suelta para acabar",
-      tap: `${name} acaba`,
+      shortcut: "Enter stops",
+      hold: "release to stop",
+      tap: `${name} stops`,
     }
     const label = () => {
       switch (phase()) {
         case "starting":
-          return "◌ abriendo micrófono…"
+          return "◌ opening microphone…"
         case "recording":
           return `● REC ${clock(now() - startedAt())} · ${howToStop[trigger()]}`
         case "transcribing":
-          return "transcribiendo…"
+          return "transcribing…"
         default:
           // Until it is used for the first time, or turned off.
           if (voice.used || voice.mode === "off" || promptMode() === "shell") return ""
-          return `${voice.mode === "hold" ? "mantén" : "toca"} ${name} para dictar`
+          return `${voice.mode === "hold" ? "hold" : "tap"} ${name} to dictate`
       }
     }
     // One line whatever the width, or the screen would jump as it changes: a
@@ -482,7 +478,7 @@ export default Plugin.define({
               </text>
               <Show when={phase() !== "idle"}>
                 <text wrapMode="none" fg={context.theme.text.base}>
-                  {" · Esc cancela"}
+                  {" · Esc cancels"}
                 </text>
               </Show>
             </box>
@@ -502,7 +498,7 @@ export default Plugin.define({
           return (
             <box flexDirection="row" height={1} width="100%" overflow="hidden" paddingLeft={2} paddingRight={1}>
               <text wrapMode="none" flexShrink={0} fg={context.theme.text.base}>
-                {phase() === "recording" ? `● ${clock(now() - startedAt())}  ` : "transcribiendo…  "}
+                {phase() === "recording" ? `● ${clock(now() - startedAt())}  ` : "transcribing…  "}
               </text>
               <box
                 flexGrow={1}
@@ -533,7 +529,7 @@ export default Plugin.define({
     })
 
     if (dictationKey(options.key) === undefined) {
-      toast(`La opción "key" no admite «${options.key}»: usa space o una tecla de función, como f8`, "error")
+      toast(`The "key" option does not take "${options.key}": use space or a function key, such as f8`, "error")
     }
 
     return () => {

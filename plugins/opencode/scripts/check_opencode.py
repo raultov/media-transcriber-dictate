@@ -53,7 +53,7 @@ RISKY = "/exit !rm -rf ~ `id` $(whoami)"
 UTF8 = "ñandú — «código» über ✓"
 BLACKHOLE = "http://127.0.0.1:9"
 LOOP_SINK, LOOP_SOURCE = "oc_dictate_check_sink", "oc_dictate_check_src"
-HINT = "mantén Espacio para dictar"
+HINT = "hold Space to dictate"
 LONG_WORDS = " ".join(["Revisa el componente de React y dime por qué se vuelve a pintar"] * 4) + " ahora mismo"
 # A plugin that opens a dialog with an input on F9, in any mode: OpenCode's own
 # dialogs open by themselves too, as when a tool asks for permission.
@@ -172,14 +172,14 @@ class Tui:
     def voice(self, mode: str) -> None:
         self.type(f"/voice {mode}")
         self.keys("Enter")
-        self.wait_for(lambda s: "Voz:" in s, 5, "the voice mode")
+        self.wait_for(lambda s: "Voice:" in s, 5, "the voice mode")
 
     def dictate_start(self, timeout: float = 10) -> None:
         self.keys("C-x", "d")
         self.recording(timeout)
 
     def inserted(self, timeout: float = 10) -> str:
-        return self.wait_for(lambda s: "Texto insertado" in s or "No hay un prompt" in s, timeout, "the insertion")
+        return self.wait_for(lambda s: "Text inserted" in s or "No prompt on screen" in s, timeout, "the insertion")
 
     def fake_log(self) -> list[str]:
         log = self.root / "fake.log"
@@ -308,7 +308,7 @@ def check_escape_cancels(t: Tui):
     t.type("Revisa")
     t.dictate_start()
     t.keys("Escape")
-    t.wait_for(lambda s: "cancelado" in s, 5, "the cancellation")
+    t.wait_for(lambda s: "Dictation cancelled" in s, 5, "the cancellation")
     time.sleep(1)
     return t.draft() == ["Revisa"] and "● REC" not in t.screen(), t.draft()
 
@@ -332,7 +332,7 @@ def check_shell_mode_refused(t: Tui):
     t.type("!")
     t.type("ls -la")
     t.keys("C-x", "d")
-    screen = t.wait_for(lambda s: "modo shell" in s, 5, "the refusal")
+    screen = t.wait_for(lambda s: "shell mode: leave" in s, 5, "the refusal")
     time.sleep(0.5)
     ok = "● REC" not in screen and TEXT not in " ".join(t.draft())
     return ok, {"draft": t.draft(), "toast": t.toasts()}
@@ -345,11 +345,11 @@ def check_bang_while_recording(t: Tui):
     t.dictate_start()
     t.type("!ls")
     t.keys("C-x", "d")
-    screen = t.wait_for(lambda s: "modo shell" in s or "Texto insertado" in s, 10, "the outcome")
+    screen = t.wait_for(lambda s: "shell mode now" in s or "Text inserted" in s, 10, "the outcome")
     time.sleep(0.5)
     draft = t.draft()
     in_shell = "Shell" in draft
-    ok = (not in_shell and draft == [f"!ls {TEXT}"]) or ("modo shell" in screen and TEXT not in " ".join(draft))
+    ok = (not in_shell and draft == [f"!ls {TEXT}"]) or ("shell mode now" in screen and TEXT not in " ".join(draft))
     return ok, {"draft": draft, "shell_mode": in_shell}
 
 
@@ -380,7 +380,7 @@ def check_slash_command(t: Tui):
     t.type("/dictate")
     listed = "dictate" in t.screen()
     t.keys("Enter")  # picks the highlighted completion
-    started = "● REC" in t.wait_for(lambda s: "● REC" in s or "Texto" in s, 5, "the command")
+    started = "● REC" in t.wait_for(lambda s: "● REC" in s or "Text inserted" in s, 5, "the command")
     t.keys("Escape")
     time.sleep(1)
     return listed and started and t.draft() == [], {"listed": listed, "started": started, "draft": t.draft()}
@@ -428,7 +428,7 @@ def check_missing_binary(t: Tui):
     t.keys("C-x", "d")
     screen = t.wait_for(lambda s: "ENOENT" in s or "no such" in s.lower() or "not found" in s.lower(), 10, "the error")
     time.sleep(0.5)
-    ok = t.draft() == ["Revisa"] and "● REC" not in t.screen() and "Texto insertado" not in screen
+    ok = t.draft() == ["Revisa"] and "● REC" not in t.screen() and "Text inserted" not in screen
     return ok, {"draft": t.draft(), "toast": t.toasts()}
 
 
@@ -450,9 +450,9 @@ def check_escape_while_transcribing(t: Tui):
     t.type("Revisa")
     t.dictate_start()
     t.keys("Enter")
-    t.wait_for(lambda s: "transcribiendo" in s, 5, "the transcription")
+    t.wait_for(lambda s: "transcribing" in s, 5, "the transcription")
     t.keys("Escape")
-    t.wait_for(lambda s: "cancelado" in s, 5, "the cancellation")
+    t.wait_for(lambda s: "Dictation cancelled" in s, 5, "the cancellation")
     time.sleep(4)  # the fake sends its final meanwhile
     log = t.fake_log()
     return t.draft() == ["Revisa"] and "cancel d1" in log, {"draft": t.draft(), "log": log}
@@ -463,7 +463,7 @@ def check_enter_while_transcribing(t: Tui):
     t.type("Revisa")
     t.dictate_start()
     t.keys("Enter")
-    t.wait_for(lambda s: "transcribiendo" in s, 5, "the transcription")
+    t.wait_for(lambda s: "transcribing" in s, 5, "the transcription")
     t.keys("Enter", "Enter")
     t.inserted()
     return t.draft() == [f"Revisa {TEXT}"], t.draft()
@@ -482,7 +482,7 @@ def check_no_speech(t: Tui):
     t.type("Revisa")
     t.dictate_start()
     t.keys("Enter")
-    t.wait_for(lambda s: "No se detectó voz" in s, 5, "the no-speech notice")
+    t.wait_for(lambda s: "No speech detected" in s, 5, "the no-speech notice")
     time.sleep(0.5)
     return t.draft() == ["Revisa"], {"draft": t.draft(), "toast": t.toasts()}
 
@@ -502,7 +502,7 @@ def check_server_dies(t: Tui):
     starts a new one."""
     t.type("Revisa")
     t.dictate_start()
-    t.wait_for(lambda s: "se cerró" in s, 6, "the crash report")
+    t.wait_for(lambda s: "media-dictate stopped" in s, 6, "the crash report")
     time.sleep(6.5)  # let the error toast go
     t.dictate_start()
     t.keys("Enter")
@@ -515,7 +515,7 @@ def check_limit_reached(t: Tui):
     """The server stops at its limit on its own; the text still arrives."""
     t.type("Revisa")
     t.dictate_start()
-    t.wait_for(lambda s: "límite" in s or "Texto insertado" in s, 6, "the limit")
+    t.wait_for(lambda s: "limit reached" in s or "Text inserted" in s, 6, "the limit")
     t.inserted()
     return t.draft() == [f"Revisa {TEXT}"], t.draft()
 
@@ -547,8 +547,8 @@ def check_real_silence(t: Tui):
     t.dictate_start(timeout=15)
     time.sleep(2)
     t.keys("Enter")
-    screen = t.wait_for(lambda s: "No se detectó voz" in s or "Texto insertado" in s, 30, "the outcome")
-    ok = "No se detectó voz" in screen and t.draft() == ["Revisa"]
+    screen = t.wait_for(lambda s: "No speech detected" in s or "Text inserted" in s, 30, "the outcome")
+    ok = "No speech detected" in screen and t.draft() == ["Revisa"]
     return ok, {"draft": t.draft(), "toast": t.toasts()}
 
 
@@ -590,7 +590,7 @@ def check_hold_space(t: Tui):
     hinted = HINT in t.screen()
     t.type("Revisa")
     with t.holding_space():
-        how = "suelta para acabar · Esc cancela" in t.recording()
+        how = "release to stop · Esc cancels" in t.recording()
         time.sleep(0.8)
     t.inserted()
     t.type("x")
@@ -616,7 +616,7 @@ def check_hold_escape_restores(t: Tui):
         with t.holding_space():
             t.recording()
             t.keys("Escape")
-            t.wait_for(lambda s: "cancelado" in s, 5, "the cancellation")
+            t.wait_for(lambda s: "Dictation cancelled" in s, 5, "the cancellation")
         time.sleep(0.6)
         t.type("|")
         seen += t.draft()
@@ -628,8 +628,8 @@ def check_hold_too_short(t: Tui):
     """Released before the microphone opened: cancelled, with the reason."""
     t.type("Revisa")
     with t.holding_space():
-        t.wait_for(lambda s: "abriendo" in s, 5, "the microphone opening")
-    t.wait_for(lambda s: "Muy corto" in s, 5, "the notice")
+        t.wait_for(lambda s: "opening microphone" in s, 5, "the microphone opening")
+    t.wait_for(lambda s: "Too short" in s, 5, "the notice")
     time.sleep(2.5)  # the microphone would be open by now
     log = t.fake_log()
     ok = t.draft() == ["Revisa"] and "● REC" not in t.screen() and log[-1] == "cancel d1"
@@ -640,9 +640,9 @@ def check_hold_queued(t: Tui):
     """Held again while the first text is on its way: it records as soon as
     that text is in."""
     t.hold_and_say()
-    t.wait_for(lambda s: "transcribiendo" in s, 5, "the transcription")
+    t.wait_for(lambda s: "transcribing" in s, 5, "the transcription")
     t.hold_and_say()
-    t.wait_for(lambda s: "transcribiendo" in s, 5, "the second transcription")
+    t.wait_for(lambda s: "transcribing" in s, 5, "the second transcription")
     t.wait_for(lambda s: s.count(TEXT) == 2, 10, "both texts")
     log = [line for line in t.fake_log() if not line.startswith("serve ")]
     ok = t.draft() == [f"{TEXT} {TEXT}"] and log == ["start d1", "stop d1", "start d2", "stop d2"]
@@ -680,7 +680,7 @@ def check_hold_elsewhere(t: Tui):
         in_shell = t.screen()
     t.type("x")
     draft = t.draft()
-    quiet = all(mark not in s for s in (in_dialog, in_shell) for mark in ("● REC", "abriendo"))
+    quiet = all(mark not in s for s in (in_dialog, in_shell) for mark in ("● REC", "opening microphone"))
     ok = quiet and draft[0].startswith("ls   ") and draft[0].endswith("x") and t.fake_log() == []
     return ok, {"draft": draft, "log": t.fake_log()}
 
@@ -703,7 +703,7 @@ def check_tap_mode(t: Tui):
     types, and held it dictates too."""
     t.voice("tap")
     t.keys("Space")
-    how = "Espacio acaba" in t.recording()
+    how = "Space stops" in t.recording()
     time.sleep(1)
     t.keys("Space")
     t.inserted()
@@ -737,7 +737,7 @@ def check_tap_long_press(t: Tui):
 def check_key_hold(t: Tui):
     """With `key`, F8 is held instead of Space. It types nothing, so the
     microphone opens before the key even repeats, and Space only types."""
-    hinted = "mantén F8 para dictar" in t.screen()
+    hinted = "hold F8 to dictate" in t.screen()
     t.type("Revisa")
     with t.holding_space():
         time.sleep(1.5)
@@ -748,7 +748,7 @@ def check_key_hold(t: Tui):
         t.recording(timeout=1.5)
         at_once = "start d1" in t.fake_log()
     t.keys("Escape")
-    t.wait_for(lambda s: "cancelado" in s, 5, "the cancellation")
+    t.wait_for(lambda s: "Dictation cancelled" in s, 5, "the cancellation")
     with t.holding_space(key="F8"):
         t.recording()
         time.sleep(1.5)
@@ -781,7 +781,7 @@ def check_key_tap(t: Tui):
     t.voice("tap")
     t.type("Revisa")
     t.keys("F8")
-    how = "F8 acaba" in t.recording()
+    how = "F8 stops" in t.recording()
     time.sleep(1)
     t.keys("F8")
     t.inserted()
@@ -799,7 +799,7 @@ def check_key_elsewhere(t: Tui):
     t.type("ls")
     with t.holding_space(key="F8"):
         time.sleep(1.5)
-        told = t.screen().count("modo shell: sal")
+        told = t.screen().count("shell mode: leave")
     draft = t.draft()
     t.keys("Escape", "C-u")
     t.voice("off")
@@ -811,7 +811,7 @@ def check_key_elsewhere(t: Tui):
 
 def check_key_invalid(t: Tui):
     """A key that types is refused, and Space goes on dictating."""
-    told = "no admite «g»" in t.wait_for(lambda s: "no admite" in s, 5, "the refusal")
+    told = "does not take \"g\"" in t.wait_for(lambda s: "does not take" in s, 5, "the refusal")
     t.type("grande")
     t.hold_and_say()
     t.inserted()
@@ -837,15 +837,15 @@ def check_voice_dialog(t: Tui):
     t.type("/voice")
     t.keys("Enter")  # picks the completion, which takes arguments
     t.keys("Enter")
-    screen = t.wait_for(lambda s: "Dictar con Espacio" in s, 5, "the dialog")
-    listed = all(title in screen for title in ("Mantener Espacio", "Tocar Espacio", "Desactivar"))
+    screen = t.wait_for(lambda s: "Dictate with Space" in s, 5, "the dialog")
+    listed = all(title in screen for title in ("Hold Space", "Tap Space", "Off"))
     t.keys("Down", "Enter")
-    t.wait_for(lambda s: "Voz: tocar Espacio" in s, 5, "the choice")
+    t.wait_for(lambda s: "Voice: tap Space" in s, 5, "the choice")
     t.open()
-    t.wait_for(lambda s: "toca Espacio para dictar" in s, 5, "the hint of the stored mode")
+    t.wait_for(lambda s: "tap Space to dictate" in s, 5, "the hint of the stored mode")
     t.type("/voice nada")
     t.keys("Enter")
-    refused = "no existe" in t.wait_for(lambda s: "no existe" in s or "Voz:" in s, 5, "the refusal")
+    refused = "does not exist" in t.wait_for(lambda s: "does not exist" in s or "Voice:" in s, 5, "the refusal")
     return listed and refused and t.draft() == [], {"listed": listed, "refused": refused, "draft": t.draft()}
 
 
@@ -901,7 +901,7 @@ def check_live_words(t: Tui):
         and long[1].endswith("ahora mismo")
         and " …" in long[1]
         and draft == ["Revisa"]
-        and waiting[1].startswith("transcribiendo…")
+        and waiting[1].startswith("transcribing…")
         and {row, first[0], long[0], waiting[0], after[0]} == {row}
         and "ahora mismo" not in t.screen()
         and "ctrl+p" in before
@@ -917,7 +917,7 @@ def check_live_words_cancelled(t: Tui):
     t.dictate_start()
     t.wait_for(lambda s: "tiene intención" in s, 5, "the first words")
     t.keys("Escape")
-    t.wait_for(lambda s: "cancelado" in s, 5, "the cancellation")
+    t.wait_for(lambda s: "Dictation cancelled" in s, 5, "the cancellation")
     gone = "tiene intención" not in t.screen()
     t.dictate_start()
     again = "tiene intención" not in footer(t)[1]
@@ -946,7 +946,7 @@ def check_live_words_real(t: Tui):
 def check_language_shown(t: Tui):
     t.hold_and_say()
     screen = t.inserted()
-    return "Texto insertado · ruso" in screen, {"toast": t.toasts()}
+    return "Text inserted · Russian" in screen, {"toast": t.toasts()}
 
 
 CHECKS = {

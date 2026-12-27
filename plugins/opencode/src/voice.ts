@@ -32,7 +32,7 @@ export function dictationKey(asked: string): string | undefined {
 
 /** The key as the user reads it: `ctrl+f8` is «Ctrl+F8». */
 export function keyName(key: string): string {
-  if (key === "space") return "Espacio"
+  if (key === "space") return "Space"
   return key
     .split("+")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))

@@ -88,7 +88,7 @@ short press still types a space.
 | Key | Action |
 |---|---|
 | Hold Space | Record while it is held; insert when it is released |
-| `<leader>d` (`Ctrl+X`, `D`), palette **Dictar**, or `/dictate` on an empty prompt | Start recording |
+| `<leader>d` (`Ctrl+X`, `D`), palette **Dictate**, or `/dictate` on an empty prompt | Start recording |
 | `<leader>d` or Enter while recording | Stop and insert |
 | Esc while recording or transcribing | Cancel, and leave the draft as it was |
 
@@ -102,9 +102,9 @@ short press still types a space.
 | `/voice` | Asks which of them |
 
 A held key is told by the system's key repeat, so recording starts about
-half a second after pressing it. The footer shows `◌ abriendo micrófono…`
+half a second after pressing it. The footer shows `◌ opening microphone…`
 until the microphone is open, then `● REC 0:03`: start speaking then. While
-the text is on its way it shows `transcribiendo…`, and Enter does nothing,
+the text is on its way it shows `transcribing…`, and Enter does nothing,
 so the draft cannot be sent without the dictation. Hold Space again
 meanwhile to go on with the next sentence. Dictation is refused in shell
 mode.

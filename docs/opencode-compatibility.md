@@ -10,11 +10,11 @@ the text into the prompt, and which OpenCode versions it has been checked on.
    stays loaded. They talk in JSON lines: see
    [`serve-protocol.md`](serve-protocol.md).
 2. Holding Space, a tap on it or `<leader>d` send `start`. The footer says
-   `◌ abriendo micrófono…` until the server answers `recording`, then
+   `◌ opening microphone…` until the server answers `recording`, then
    `● REC 0:03`: the microphone really is open, and the user can speak. The
    server loads the model meanwhile.
 3. Releasing Space, another tap, Enter or `<leader>d` send `stop`; the footer
-   says `transcribiendo…`.
+   says `transcribing…`.
 4. The server answers `final` with the text, which the plugin inserts at the
    cursor as described below, and a toast says in which language it heard it.
    An empty text inserts nothing.
@@ -95,7 +95,7 @@ the end of the draft, expanded collapsed pastes and made the screen blink.
 
 Hold Space, wait for `● REC`, speak and release it. With `/voice tap`, a tap
 on an empty prompt starts and another stops. `<leader>d` (`Ctrl+X`, `D`),
-the palette entry **Dictar** and, on an empty prompt, `/dictate` also start;
+the palette entry **Dictate** and, on an empty prompt, `/dictate` also start;
 `<leader>d` or Enter stop. Esc cancels, and leaves the draft as it was.
 
 While dictating, the plugin pushes its own input mode, so Enter and Esc reach
@@ -148,7 +148,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `hold-space` | `Revisa`, Space held, released: `Revisa Prueba de dictado`, with no space of the held key left. The footer's hint goes away |
 | `hold-at-cursor` | Cursor before ` hoy`: `Revisa Prueba de dictado hoy` |
 | `hold-escape-restores` | Esc with Space still held: the draft is as it was, a space typed just before included |
-| `hold-too-short` | Released before the microphone opened: cancelled, «Muy corto», draft unchanged |
+| `hold-too-short` | Released before the microphone opened: cancelled, «Too short», draft unchanged |
 | `hold-queued` | Held again while the first text is on its way: both texts, in order, one server |
 | `hold-under-dialog` | A dialog opens while Space is held: its input gets no space, and the text goes into the prompt |
 | `hold-elsewhere` | Space held in the palette and in shell mode: only spaces, no server started |
@@ -165,7 +165,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `voice-dialog` | `/voice` asks; the choice survives a restart; `/voice nada` is refused |
 | `in-a-session` | The same in a session's prompt, which is not the start screen's |
 | `unfocused-terminal` | The terminal loses the focus while transcribing: inserted |
-| `language-shown` | The toast says «Texto insertado · ruso» |
+| `language-shown` | The toast says «Text inserted · Russian» |
 | `live-words` | The words sent while recording take the footer, in one line that does not move the screen; of a long text, the last ones. They are never in the draft, and are gone once the text is |
 | `live-words-cancelled` | Esc takes them away, and the next dictation starts without them |
 | `missing-binary` | Wrong `binary` option: error toast, draft unchanged |
@@ -175,13 +175,13 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `escape-while-transcribing` | Esc while the text is on its way: cancelled, and the final the server still sends is ignored |
 | `enter-while-transcribing` | Enter twice while the text is on its way: nothing sent, text inserted once it arrives |
 | `risky-text` | A transcription ``/exit !rm -rf ~ `id` $(whoami)``: inserted as text, nothing run or sent |
-| `no-speech` | An empty transcription: «No se detectó voz», draft unchanged |
+| `no-speech` | An empty transcription: «No speech detected», draft unchanged |
 | `model-missing` | The server refuses `start` with `MODEL_UNAVAILABLE`: no `● REC`, the message with the install command, draft unchanged |
 | `server-dies` | The server exits while recording: reported; the next dictation starts a new server and inserts |
 | `limit-reached` | The server stops at its limit on its own: the text is inserted |
 | `server-reused` | Two dictations, one server process |
 | `chunked-utf8` | Events written 3 bytes at a time with CRLF and unknown events between them; `ñandú — «código» über ✓` inserted intact |
-| `real-silence` | Real binary, 2 s of silence: «No se detectó voz», draft unchanged |
+| `real-silence` | Real binary, 2 s of silence: «No speech detected», draft unchanged |
 | `real-clip` | Real binary, `jfk.wav` played into a PipeWire sink: `Revisa And so, my fellow Americans, ask not…` |
 | `real-hold-clip` | The same, holding Space while it plays |
 | `real-live-words` | The words of `jfk.wav` show while it plays |

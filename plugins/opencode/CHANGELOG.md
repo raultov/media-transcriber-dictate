@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [0.4.2] - unreleased
+
+### Fixed
+
+- The notices, the footer, the commands and the `/voice` dialog are in
+  English. They were in Spanish whatever the language of the system.
+
 ## [0.4.1] - 2026-12-27
 
 ### Fixed
