@@ -8,8 +8,8 @@ the same Whisper engine as
 [media-transcriber-mcp](https://github.com/raultov/media-transcriber-mcp).
 
 > **Status: early.** Checked on Ubuntu 26.04 with OpenCode 2.6.7, and by hand
-> on a MacBook Air M1; the Windows build is published but not yet checked by
-> hand. OpenCode comes first; Claude Code follows with the same binary.
+> on a MacBook Air M1 and on Windows with a Ryzen 7 5700U. OpenCode comes
+> first; Claude Code follows with the same binary.
 
 ## Why
 

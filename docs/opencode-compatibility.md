@@ -211,11 +211,11 @@ Terminator, starts 0.03 s after pressing it.
 - **Cancelling a transcription does not stop it:** the result is dropped,
   but the server finishes the work before it transcribes the next one.
 - **Not checked yet:** whether a file mention still attaches the file once
-  sent; dictating on Windows; a server on another machine. The setup command
-  was checked on a Windows runner from PowerShell 7, Windows PowerShell and
-  `cmd`: OpenCode 2.6.7 loads the plugin, which finds the `.exe`. On macOS,
-  dictating in Spanish, English and Russian with the live words was checked by
-  hand on a MacBook Air M1, not with the script.
+  sent; a server on another machine.
+- **Checked by hand, not with the script:** dictating in Spanish, English and
+  Russian with the live words, on a MacBook Air M1 and on Windows with a
+  Ryzen 7 5700U. The setup command was also checked on a Windows runner from
+  PowerShell 7, Windows PowerShell and `cmd`.
 
 ## Upstream
 
