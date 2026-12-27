@@ -47,6 +47,9 @@ plugin to OpenCode with `opencode plugin add`. It shows and asks before each
 step; `--yes` skips the questions, and `npx @raultov/opencode-media-dictate
 remove` takes the plugin out again. Then hold Space in OpenCode to dictate.
 
+**If you dictate in more than one language, [name them](#languages)**, on any
+system: short dictations then come out in the right one more often.
+
 ### One-prompt install (any AI agent)
 
 Paste this into your coding agent (OpenCode, Claude Code, Codex CLI, ...):
@@ -62,7 +65,8 @@ Install media-dictate, local dictation for terminal coding agents, on this machi
    Verify with: media-dictate --version (add the install directory to PATH if it is not found).
 2. Run media-dictate doctor. If it says the model is missing, run: media-dictate models download base
 3. If OpenCode is installed, run: opencode plugin add @raultov/opencode-media-dictate
-4. Report what you installed, and tell me to hold Space in OpenCode to dictate.
+4. Ask me which languages I dictate in. If there are several, set them in ~/.config/media-transcriber-dictate/config.toml (on Windows, %USERPROFILE%\.config\media-transcriber-dictate\config.toml), keeping what the file already has, with a line such as: language = "es,en,ru"
+5. Report what you installed, and tell me to hold Space in OpenCode to dictate.
 ```
 
 ### macOS
@@ -219,12 +223,34 @@ without reporting it, so the recording goes on from there.
 ## Languages
 
 By default the language is detected in each recording. If you switch between
-a few, name them, and no other is considered:
+a few, name them in the settings file, and no other is considered:
 
 ```toml
-# ~/.config/media-transcriber-dictate/config.toml
 language = "es,en,ru"
 ```
+
+| System | Settings file |
+|---|---|
+| Linux, macOS | `~/.config/media-transcriber-dictate/config.toml` |
+| Windows | `C:\Users\<you>\.config\media-transcriber-dictate\config.toml` |
+
+The file is not there until you create it. On Linux and macOS:
+
+```bash
+mkdir -p ~/.config/media-transcriber-dictate
+echo 'language = "es,en,ru"' >> ~/.config/media-transcriber-dictate/config.toml
+```
+
+On Windows, in PowerShell:
+
+```powershell
+mkdir -Force "$HOME\.config\media-transcriber-dictate"
+Add-Content -Encoding ascii "$HOME\.config\media-transcriber-dictate\config.toml" 'language = "es,en,ru"'
+```
+
+If the file has a `language` line already, change that one instead. It counts
+from the next dictation on, and `media-dictate doctor` shows the file and the
+languages in use.
 
 In a second or two of speech a small model can take a language for another,
 and then it writes in that one. `serve`, which the OpenCode plugin uses, also

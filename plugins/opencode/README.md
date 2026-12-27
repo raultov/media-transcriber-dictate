@@ -145,15 +145,16 @@ or F11. Other keys are refused, because they would type while they are held.
 
 The language is detected in each dictation, and the notice says which one it
 heard. If you switch between a few, name them once in
-`~/.config/media-transcriber-dictate/config.toml`, and no other will be
-considered:
+`~/.config/media-transcriber-dictate/config.toml` (on Windows,
+`C:\Users\<you>\.config\media-transcriber-dictate\config.toml`), and no other
+will be considered:
 
 ```toml
 language = "es,en,ru"
 ```
 
-See [Languages](https://github.com/raultov/media-transcriber-dictate#languages)
-in the main README. The list needs `media-dictate` 0.2.0.
+[Languages](https://github.com/raultov/media-transcriber-dictate#languages) in
+the main README has the commands to create the file on each system. The list needs `media-dictate` 0.2.0.
 
 The plugin starts `media-dictate serve` the first time you dictate and keeps
 it until OpenCode exits, so the model stays loaded between dictations. How
