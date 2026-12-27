@@ -15,6 +15,8 @@ interface Machine {
   answer?: boolean
   /** `opencode plugin list` times out. */
   listHangs?: boolean
+  /** Linux unless it says otherwise. */
+  platform?: NodeJS.Platform
   /** Homebrew only loads formulae from trusted taps, as Homebrew 7 does. */
   brewTrust?: boolean
 }
@@ -43,6 +45,7 @@ function fake(machine: Partial<Machine> = {}) {
       return state.answer ?? false
     },
     which: (name: string) => state.programs[name],
+    platform: state.platform ?? "linux",
     binary: () => (state.installed ? "/home/u/.cargo/bin/media-dictate" : "media-dictate"),
     run: (program: string, args: string[]) => {
       const command = [program.split("/").pop(), ...args].join(" ")
@@ -64,7 +67,7 @@ function fake(machine: Partial<Machine> = {}) {
         if (state.listHangs) throw new Error("spawnSync opencode ETIMEDOUT")
         return { code: 0, stdout: state.registered ? `x 0.1.0 ${PACKAGE}@0.1.0` : "" }
       }
-      if (command.startsWith("brew install") || command.startsWith("npm install")) state.installed = true
+      if (/^(brew install|npm install|powershell)/.test(command)) state.installed = true
       if (args[0] === "models") state.missing = { ...state.missing, [args[2] === "vad" ? "vad" : "model"]: false }
       return { code: 0, stdout: "" }
     },
@@ -111,11 +114,28 @@ describe("setup", () => {
     assert.match(machine.lines.join("\n"), /brew trust --formula .* && brew install/)
   })
 
-  test("without a package manager it says how to install, and stops", async () => {
-    const machine = fake({ installed: false, programs: {} })
-    assert.equal(await main([], machine.deps), 1)
-    assert.deepEqual(changes(machine.ran), [])
-    assert.match(machine.lines.join("\n"), /media-transcriber-dictate-installer\.(sh|ps1)/)
+  test("on Windows it installs the .exe, even with npm there", async () => {
+    const machine = fake({
+      platform: "win32",
+      installed: false,
+      answer: true,
+      programs: { npm: "C:/nodejs/npm.cmd", powershell: "C:/Windows/powershell.exe", opencode: "C:/npm/opencode.cmd" },
+    })
+    assert.equal(await main([], machine.deps), 0)
+    const [install, ...rest] = changes(machine.ran)
+    assert.match(install ?? "", /^powershell\.exe .*irm https:.*-installer\.ps1 \| iex$/)
+    assert.deepEqual(rest, [`opencode.cmd plugin add ${PACKAGE}`])
+    // The command it shows can be pasted.
+    assert.match(machine.lines.join("\n"), /-Command "irm https:\S+-installer\.ps1 \| iex"/)
+  })
+
+  test("with nothing to install it with, it says how, and stops", async () => {
+    for (const [platform, installer] of [["linux", /installer\.sh \| sh/], ["win32", /installer\.ps1 \| iex"/]] as const) {
+      const machine = fake({ platform, installed: false, programs: {} })
+      assert.equal(await main([], machine.deps), 1)
+      assert.deepEqual(changes(machine.ran), [])
+      assert.match(machine.lines.join("\n"), installer)
+    }
   })
 
   test("nothing runs when the user says no, or no one can answer", async () => {
@@ -160,6 +180,13 @@ describe("remove", () => {
     const machine = fake({ answer: true })
     assert.equal(await main(["remove"], machine.deps), 0)
     assert.deepEqual(changes(machine.ran), [`opencode plugin remove ${PACKAGE}`])
+    assert.match(machine.lines.join("\n"), /npm uninstall -g/)
+  })
+
+  test("on Windows it says which file to delete", async () => {
+    const machine = fake({ platform: "win32", answer: true })
+    assert.equal(await main(["remove"], machine.deps), 0)
+    assert.match(machine.lines.join("\n"), /delete .*media-dictate to uninstall it/)
   })
 })
 

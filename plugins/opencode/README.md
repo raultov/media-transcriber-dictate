@@ -12,7 +12,8 @@ Checked on OpenCode 2.6.7 on Ubuntu 26.04, and by hand on a MacBook Air M1.
 npx @raultov/opencode-media-dictate
 ```
 
-That installs `media-dictate` if it is missing (with Homebrew, else npm),
+That installs `media-dictate` if it is missing (with Homebrew, else npm; on
+Windows, with its PowerShell installer),
 downloads the `base` Whisper model if no model is installed, and adds this
 plugin to OpenCode. It shows and asks before each step; `--yes` skips the
 questions. `npx @raultov/opencode-media-dictate remove` takes the plugin out
@@ -24,13 +25,15 @@ By hand:
    (on Homebrew 7, first `brew trust --formula raultov/tap/media-transcriber-dictate`),
    `npm install -g @raultov/media-transcriber-dictate`, or another way from
    the [main README](https://github.com/raultov/media-transcriber-dictate#install).
+   On Windows, with the PowerShell installer or Cargo: npm leaves no `.exe` on
+   PATH, and the plugin needs it.
 2. Run `media-dictate doctor`, and `media-dictate models download base` if it
    says the model is missing.
 3. `opencode plugin add @raultov/opencode-media-dictate`.
 
 The plugin looks for `media-dictate` on PATH, then in `~/.cargo/bin` and
 Homebrew's directories. Pin a version with
-`@raultov/opencode-media-dictate@0.4.0`.
+`@raultov/opencode-media-dictate@0.4.1`.
 
 ### Update
 

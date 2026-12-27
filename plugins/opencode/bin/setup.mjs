@@ -16,6 +16,14 @@ export const PACKAGE = "@raultov/opencode-media-dictate"
 const BINARY_PACKAGE = "@raultov/media-transcriber-dictate"
 const FORMULA = "raultov/tap/media-transcriber-dictate"
 const RELEASES = "https://github.com/raultov/media-transcriber-dictate/releases/latest/download"
+/** What the PowerShell installer is run with, on Windows. */
+const POWERSHELL_ARGS = [
+  "-NoProfile",
+  "-ExecutionPolicy",
+  "Bypass",
+  "-Command",
+  `irm ${RELEASES}/media-transcriber-dictate-installer.ps1 | iex`,
+]
 
 const HELP = `Usage: npx ${PACKAGE} [setup | remove] [--yes]
 
@@ -40,6 +48,7 @@ const HELP = `Usage: npx ${PACKAGE} [setup | remove] [--yes]
  * @property {(program: string, args: string[], capture?: boolean) => Run} run
  * @property {(name: string) => string | undefined} which
  * @property {() => string} binary where media-dictate is, looked up again after an install
+ * @property {NodeJS.Platform} platform
  */
 
 /**
@@ -64,13 +73,19 @@ function brewTrusts(brew, deps) {
 }
 
 /**
- * How to install media-dictate with a package manager on this machine: the
- * commands, in order.
+ * How to install media-dictate on this machine: the commands, in order.
+ *
+ * Windows gets the PowerShell installer, also when npm is there: npm only
+ * leaves a `.cmd` on PATH, and the plugin needs the `.exe`.
  *
  * @param {Deps} deps
  * @returns {Step[] | undefined}
  */
 function installer(deps) {
+  if (deps.platform === "win32") {
+    const powershell = deps.which("powershell")
+    return powershell ? [{ program: powershell, args: POWERSHELL_ARGS }] : undefined
+  }
   const brew = deps.which("brew")
   if (brew) {
     const trust = { program: brew, args: ["trust", "--formula", FORMULA] }
@@ -86,7 +101,10 @@ function installer(deps) {
  * @param {Step[]} steps
  */
 const commandLine = (steps) =>
-  steps.map((step) => [step.program.split(/[\\/]/).pop(), ...step.args].join(" ")).join(" && ")
+  steps
+    .map((step) => [step.program.split(/[\\/]/).pop(), ...step.args.map((arg) => (arg.includes(" ") ? `"${arg}"` : arg))])
+    .map((words) => words.join(" "))
+    .join(" && ")
 
 /**
  * @param {string} binary
@@ -137,10 +155,10 @@ async function ensureBinary(yes, deps) {
   }
   const install = installer(deps)
   if (!install) {
-    deps.out("media-dictate is not installed, and neither Homebrew nor npm is here to install it. Install it with:")
+    deps.out("media-dictate is not installed, and there is nothing here to install it with. Install it with:")
     deps.out(
-      process.platform === "win32"
-        ? `  powershell -ExecutionPolicy Bypass -c "irm ${RELEASES}/media-transcriber-dictate-installer.ps1 | iex"`
+      deps.platform === "win32"
+        ? `  ${commandLine([{ program: "powershell", args: POWERSHELL_ARGS }])}`
         : `  curl --proto '=https' --tlsv1.2 -LsSf ${RELEASES}/media-transcriber-dictate-installer.sh | sh`,
     )
     deps.out("then run this again.")
@@ -262,7 +280,11 @@ async function remove(yes, deps) {
     return 1
   }
   const code = deps.run(opencode, ["plugin", "remove", PACKAGE]).code
-  deps.out(`media-dictate and its models stay; uninstall it with brew uninstall or npm uninstall -g ${BINARY_PACKAGE}.`)
+  const uninstall =
+    deps.platform === "win32"
+      ? `delete ${deps.binary()} to uninstall it`
+      : `uninstall it with brew uninstall or npm uninstall -g ${BINARY_PACKAGE}`
+  deps.out(`media-dictate and its models stay; ${uninstall}.`)
   return code === 0 ? 0 : 1
 }
 
@@ -294,10 +316,14 @@ function run(program, args, capture = false) {
   // Package managers are .cmd scripts on Windows, which need a shell; the
   // arguments are fixed strings.
   const shell = process.platform === "win32" && /\.(cmd|bat)$/i.test(program)
+  // Started from PowerShell 7, Windows PowerShell would look for its modules
+  // where PowerShell 7 keeps its own, and fail to load them.
+  const { PSModulePath: _, ...env } = process.env
   // A lookup shows nothing: when it fails, the answer is only unknown.
   const result = spawnSync(program, args, {
     stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
     encoding: "utf8",
+    env,
     shell,
     // A lookup must not hang the setup; installs and downloads take long.
     timeout: capture ? 20_000 : undefined,
@@ -325,5 +351,6 @@ if (invoked === realpathSync(fileURLToPath(import.meta.url))) {
     run,
     which: (name) => which(name),
     binary: () => findBinary(undefined),
+    platform: process.platform,
   })
 }
