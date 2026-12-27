@@ -17,7 +17,7 @@ use crate::audio::capture::Limits;
 use crate::audio::mic::{self, DeviceInfo};
 use crate::config::{self, Config, Overrides};
 use crate::error::{DictateError, Exit};
-use crate::gpu::{self, Verdict};
+use crate::gpu::{self, Choice, Verdict};
 use crate::models::{self, Kind};
 use crate::record::{self, MAX_SECONDS, Recording, Stop, capture_warnings};
 use crate::transcribe::{self, Outcome, Prepared};
@@ -334,7 +334,14 @@ fn warm_up_command(args: &WarmUpArgs) -> Result<Exit, DictateError> {
 
 fn models_list(verify: bool, output: Output) -> Result<Exit, DictateError> {
     let settings = config::load()?.config.resolve(&Overrides::default());
-    let statuses = models::statuses(&models::search_dirs(), verify);
+    let mut statuses = models::statuses(&models::search_dirs(), verify);
+    for status in statuses.iter_mut().filter(|s| s.kind == Kind::Whisper) {
+        status.gpu = match status.path.as_deref().map(gpu::choose) {
+            Some(Choice::Gpu(_)) => Some(settings.gpu),
+            Some(Choice::Cpu) => Some(false),
+            Some(Choice::Untried) | None => None,
+        };
+    }
     let mut out = std::io::stdout().lock();
     match output {
         Output::Text => models::write_list(&mut out, &statuses, &settings.model)?,

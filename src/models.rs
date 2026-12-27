@@ -232,6 +232,8 @@ pub struct Status {
     pub path: Option<PathBuf>,
     /// Whether that copy is in another tool's cache, which is only read.
     pub shared: bool,
+    /// Whether dictations with it use the GPU. `null` until it is tried.
+    pub gpu: Option<bool>,
 }
 
 /// Every known model and what `dirs` hold of it; the first of `dirs` is
@@ -258,6 +260,7 @@ pub fn statuses(dirs: &[PathBuf], verify: bool) -> Vec<Status> {
                 state,
                 path,
                 shared: found.is_some_and(|index| index > 0),
+                gpu: None,
             }
         })
         .collect()
@@ -297,9 +300,14 @@ pub fn write_list(
                 format!("{} (media-transcriber-mcp's, read only)", path.display())
             }
         };
+        let gpu = if status.gpu == Some(true) {
+            ", on the GPU"
+        } else {
+            ""
+        };
         writeln!(
             out,
-            "{marker} {:<20} {:>9}  {state:<10} {place}",
+            "{marker} {:<20} {:>9}  {state:<10} {place}{gpu}",
             status.name,
             size_label(status.size)
         )?;
@@ -498,6 +506,20 @@ mod tests {
             "{text}"
         );
         assert_eq!(text.lines().filter(|l| l.starts_with('*')).count(), 1);
+    }
+
+    #[test]
+    fn test_the_list_says_which_models_use_the_gpu() {
+        let (_root, dirs) = caches(&["ggml-base.bin", "ggml-small.bin"]);
+        let mut statuses = statuses(&dirs, false);
+        statuses[0].gpu = Some(true);
+        statuses[1].gpu = Some(false);
+        let mut out = Vec::new();
+        write_list(&mut out, &statuses, "small").unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let on_gpu: Vec<&str> = text.lines().filter(|l| l.contains("GPU")).collect();
+        assert_eq!(on_gpu.len(), 1, "{text}");
+        assert!(on_gpu[0].starts_with("  base"), "{text}");
     }
 
     #[test]

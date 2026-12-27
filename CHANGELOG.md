@@ -19,7 +19,8 @@ All notable changes to this crate are documented here. The format follows
   version, and leaves the GPU's programs compiled, for which the first
   dictation would wait 5 to 10 s. `models download` runs it, and so does
   `serve` when it has nothing else to do.
-- `doctor` says whether the GPU is used, and why.
+- `doctor` says whether the GPU is used, and why, and `models list`, with
+  which models.
 - The JSON output and the protocol's `final` have `language_certain`: whether
   the language was beyond doubt.
 - `start` takes `previous_language`, for a server that has just started, and
