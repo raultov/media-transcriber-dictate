@@ -5,8 +5,8 @@
 //! it records, a worker thread that owns the Whisper engine loads the model,
 //! so the transcription starts as soon as the recording stops; the model
 //! stays loaded between dictations.
-//! If the client asks for it, the last words are transcribed over and over
-//! while the user speaks, only to show them.
+//! If the client asks for it, the words are transcribed over and over while
+//! the user speaks, only to show them.
 //! Every accepted `start` ends in exactly one `final`, `cancelled` or
 //! `error`. A `cancel` during the transcription discards its result. The end
 //! of stdin closes the microphone and ends the process.
@@ -43,6 +43,7 @@ use crate::record::capture_warnings;
 use crate::transcribe::{Outcome, Prepared};
 
 mod live;
+mod words;
 use live::{Heard, Live, Look, Pace};
 
 /// The protocol version this binary speaks.
@@ -89,7 +90,7 @@ enum Request {
 pub enum Event {
     Ready {
         version: &'static str,
-        capabilities: [&'static str; 4],
+        capabilities: [&'static str; 5],
     },
     /// The microphone is open: the user can speak.
     Recording {
@@ -98,7 +99,7 @@ pub enum Event {
         sample_rate: u32,
         channels: u16,
     },
-    /// The last words so far. The next one replaces it, and only the `final`
+    /// The words so far. The next one replaces it, and only the `final`
     /// counts.
     Partial {
         id: String,
@@ -246,8 +247,8 @@ pub trait Decoder: Send + 'static {
     /// Gets ready for `job` while its audio is recorded. `previous_language`
     /// is only of use before the first job.
     fn preload(&mut self, job: &Self::Job, previous_language: Option<String>);
-    /// The words in `audio`, the last seconds of the recording. `None` when
-    /// they are no longer wanted.
+    /// The words in `audio`, a part of the recording. `None` when they are no
+    /// longer wanted.
     fn preview(
         &mut self,
         job: &Self::Job,
@@ -334,15 +335,20 @@ impl Decoder for Whisper {
         look: &Look,
     ) -> Result<Option<Heard>, DictateError> {
         let options = job.preview_options(look.language.as_deref(), self.heard.as_deref())?;
+        let samples = audio.len();
         let engine = self.engine(job);
         let fell_back = job.load_on(engine)?;
         let preview = job.preview_on(engine, audio, &options, &look.cancel)?;
+        let on_gpu = engine.gpu().uses_gpu();
         self.fell_back = self.fell_back.take().or(fell_back);
         Ok(preview.map(|preview| Heard {
             text: preview.text,
             certain: preview.language.as_ref().is_some_and(|l| l.certain),
             language: preview.language.map(|l| l.code),
             speech_secs: preview.speech_secs,
+            speech: preview.speech,
+            samples,
+            on_gpu,
         }))
     }
 
@@ -478,7 +484,13 @@ where
     };
     server.emit(&Event::Ready {
         version: env!("CARGO_PKG_VERSION"),
-        capabilities: ["batch", "cancel", "preview", "paced-preview"],
+        capabilities: [
+            "batch",
+            "cancel",
+            "preview",
+            "paced-preview",
+            "whole-preview",
+        ],
     })?;
     loop {
         match inputs.recv_timeout(TICK) {
@@ -542,7 +554,7 @@ fn work_on<D: Decoder>(mut decoder: D, work: &Receiver<Work<D::Job>>, done: &Sen
     }
 }
 
-/// Listens to the last seconds of a recording, unless it ended.
+/// Listens to a recording, unless it ended.
 fn preview<D: Decoder>(
     decoder: &mut D,
     job: &D::Job,
@@ -552,15 +564,10 @@ fn preview<D: Decoder>(
     if look.cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    let Some(tail) = listener.tail(live::HEARS) else {
-        return Ok(None);
-    };
-    let starts_midway = tail.starts_midway();
-    let heard = decoder.preview(job, tail.samples, look)?;
-    Ok(heard.map(|heard| Heard {
-        text: live::from_a_whole_word(heard.text, starts_midway),
-        ..heard
-    }))
+    match listener.listen(look.samples.clone()) {
+        Some(audio) => decoder.preview(job, audio, look),
+        None => Ok(None),
+    }
 }
 
 /// The recording in progress.
@@ -708,13 +715,13 @@ impl<P: Platform, W: Write> Server<'_, P, W> {
         let Some(live) = active.and_then(|active| active.live.as_mut()) else {
             return Ok(());
         };
-        let Some(heard) = live.heard(heard, took, &mut self.pace, Instant::now()) else {
+        let Some(words) = live.heard(heard, took, &mut self.pace, Instant::now()) else {
             return Ok(());
         };
         self.emit(&Event::Partial {
             id,
-            text: heard.text,
-            language: heard.language,
+            text: words.text,
+            language: words.language,
         })
     }
 

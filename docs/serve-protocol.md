@@ -38,7 +38,7 @@ Server to client:
 |---|---|---|
 | `ready` | `version`, `capabilities` | The server runs. Sent once, first |
 | `recording` | `id`, `device`, `sample_rate`, `channels` | The microphone is open: the user can speak |
-| `partial` | `id`, `text`, `language` | The last words so far, while recording. The next one replaces it, and only the `final` counts |
+| `partial` | `id`, `text`, `language` | The words so far, while recording. The next one replaces it, and only the `final` counts |
 | `processing` | `id`, `audio_secs`, `limit_reached` | The recording ended, on `stop` or at its limit; transcribing |
 | `final` | `id`, `text` and the rest of `record --output json`: `language`, `language_certain`, `audio_secs`, `model`, `vad`, `backend`, `warnings`, `timings` | The text. Empty when there was no speech: insert nothing |
 | `cancelled` | `id` | Discarded |
@@ -75,16 +75,20 @@ A dictation:
   instead, with `AUDIO_OVERRUN` or `DEVICE_LOST`.
 - **`partial` is only to be shown.** It comes when the `start` had
   `preview: true`, unless the settings say `preview = false`, and any number
-  of times, none included. It holds the words of the last 8 seconds, from `…`
-  on when there are more before, and makes more mistakes than the `final`,
-  which is transcribed anew. The server rests twice as long as each one
-  takes, gives up the one it is making when the recording ends, and stops
-  after two in a row that took over 1.5 s. Servers before 0.3.0 ignore
-  `preview`; the others list it in the `capabilities` of `ready`. Those that
-  also list `paced-preview`, since 0.4.0, send none with a model that is too
-  slow for it on this machine, so a client can always ask. With the others it
-  should not ask for `medium` or `large-v3-turbo-q5_0`, which would delay the
-  text for seconds.
+  of times, none included. It holds all the words since the recording began, and
+  any of them may be another one in the next: the more the server hears, the
+  better it understands. A word that is still being said is left out until it
+  is whole. It makes more mistakes than the `final`, which is transcribed anew.
+  The server rests between them at least as long as each one takes, and twice as
+  long on the CPU; it gives up the one it is making when the recording ends, and
+  stops after two in a row that took over 1.5 s.
+- **What `ready` says about `partial`.** Servers before 0.3.0 ignore `preview`;
+  the others list it in their `capabilities`. Those that also list
+  `paced-preview`, since 0.4.0, send none with a model that is too slow for it
+  on this machine, so a client can always ask; with the others it should not ask
+  for `medium` or `large-v3-turbo-q5_0`, which would delay the text for seconds.
+  Those that list `whole-preview`, since 0.6.0, send all the words; the others,
+  those of the last 8 seconds, from `…` on when there are more before.
 - **The GPU** is used once `media-dictate warm-up` has found it faster than the
   CPU with the model. If nothing has run it, the server does, in a process of
   its own, when it has been without work for 30 s after a dictation. If the GPU

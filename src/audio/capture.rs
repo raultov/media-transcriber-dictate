@@ -9,6 +9,7 @@
 //! What was said is never thrown away. A recording goes on when some audio is
 //! lost, and says how much; and one that a failure ends keeps what it has.
 
+use std::ops::Range;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -180,24 +181,8 @@ pub trait Source {
 enum Control {
     Stop,
     Cancel,
-    /// Hand over a copy of the last samples, this many at most.
-    Tail(usize, SyncSender<Tail>),
-}
-
-/// The end of a recording that goes on.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Tail {
-    /// 16 kHz mono, in `-1.0..=1.0`.
-    pub samples: Vec<f32>,
-    /// Samples recorded so far.
-    pub recorded: usize,
-}
-
-impl Tail {
-    /// Whether there is more recording before it.
-    pub fn starts_midway(&self) -> bool {
-        self.samples.len() < self.recorded
-    }
+    /// Hand over a copy of these samples, or of those there are.
+    Listen(Range<usize>, SyncSender<Vec<f32>>),
 }
 
 /// Hears a recording while it goes on, from any thread. Unlike the
@@ -206,13 +191,12 @@ impl Tail {
 pub struct Listener(Sender<Control>);
 
 impl Listener {
-    /// The last `duration` recorded; `None` once the recording ended.
-    pub fn tail(&self, duration: Duration) -> Option<Tail> {
-        let (reply, tail) = mpsc::sync_channel(1);
-        self.0
-            .send(Control::Tail(max_samples(duration), reply))
-            .ok()?;
-        tail.recv().ok()
+    /// The `wanted` samples of the recording, 16 kHz mono, or those there are
+    /// so far; `None` once the recording ended.
+    pub fn listen(&self, wanted: Range<usize>) -> Option<Vec<f32>> {
+        let (reply, samples) = mpsc::sync_channel(1);
+        self.0.send(Control::Listen(wanted, reply)).ok()?;
+        samples.recv().ok()
     }
 }
 
@@ -359,9 +343,9 @@ where
         }
         let failure = errors.take();
         pipeline.drain(&mut drain, &mut block, now)?;
-        if let Some(Control::Tail(samples, reply)) = command {
+        if let Some(Control::Listen(wanted, reply)) = command {
             // Whoever asked may have gone.
-            let _ = reply.send(pipeline.tail(samples));
+            let _ = reply.send(pipeline.copy(&wanted));
         }
         if source.is_none() || failure.is_some() || pipeline.reached_limit() {
             drop(source);
@@ -452,13 +436,11 @@ impl Pipeline {
         self.out.len() >= self.max_samples
     }
 
-    /// A copy of the last `samples` recorded.
-    fn tail(&self, samples: usize) -> Tail {
-        let end = &self.out[self.out.len().saturating_sub(samples)..];
-        Tail {
-            samples: end.iter().map(|sample| sample.clamp(-1.0, 1.0)).collect(),
-            recorded: self.out.len(),
-        }
+    /// The `wanted` samples that there are.
+    fn copy(&self, wanted: &Range<usize>) -> Vec<f32> {
+        let end = wanted.end.min(self.out.len());
+        let samples = &self.out[wanted.start.min(end)..end];
+        samples.iter().map(|s| s.clamp(-1.0, 1.0)).collect()
     }
 
     /// The recording, which ended at `now`, because of `failure` if there was
@@ -715,23 +697,19 @@ mod tests {
     }
 
     #[test]
-    fn test_the_tail_is_heard_while_the_recording_goes_on() {
+    fn test_a_recording_is_heard_while_it_goes_on() {
         let mono = sine(16_000, 440.0, 0.5, 2.0);
         let source = Synthetic::new(format(16_000, 1), mono.clone());
         let done = source.done();
         let recorder = Recorder::start(move || Ok(source), Limits::default()).unwrap();
         wait_for(|| done.is_set());
         let listener = recorder.listener();
-        let tail = listener.tail(Duration::from_millis(500)).unwrap();
-        assert_eq!(tail.samples, mono[mono.len() - 8_000..]);
-        assert_eq!(tail.recorded, mono.len());
-        assert!(tail.starts_midway());
-        let whole = listener.tail(Duration::from_secs(8)).unwrap();
-        assert_eq!(whole.samples, mono);
-        assert!(!whole.starts_midway());
+        assert_eq!(listener.listen(0..usize::MAX).unwrap(), mono);
+        assert_eq!(listener.listen(8_000..9_000).unwrap(), mono[8_000..9_000]);
+        assert!(listener.listen(40_000..usize::MAX).unwrap().is_empty());
         // Nothing was taken from the recording, and it does not outlive it.
         assert_eq!(recorder.stop().unwrap().samples, mono);
-        assert_eq!(listener.tail(Duration::from_secs(8)), None);
+        assert_eq!(listener.listen(0..usize::MAX), None);
     }
 
     #[test]

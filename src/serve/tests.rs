@@ -107,6 +107,8 @@ impl Decoder for Canned {
             language: Some("es".to_string()),
             certain: true,
             speech_secs: audio.len() as f64 / 16_000.0,
+            samples: audio.len(),
+            ..Heard::default()
         }))
     }
 
@@ -264,7 +266,7 @@ fn test_ready_comes_first_with_the_version() {
             "v": 1,
             "type": "ready",
             "version": env!("CARGO_PKG_VERSION"),
-            "capabilities": ["batch", "cancel", "preview", "paced-preview"]
+            "capabilities": ["batch", "cancel", "preview", "paced-preview", "whole-preview"]
         })
     );
 }

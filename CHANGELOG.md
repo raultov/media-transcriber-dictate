@@ -6,6 +6,23 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`serve` sends all the words said so far**, not only those of the last 8
+  seconds, so a client can write them where the text will go. `ready` lists it
+  as `whole-preview`. In 68 recordings of 3 to 38 s in Spanish, English and
+  Russian, 4 % of the words sent with `small` were not in the final text, and
+  10 % with `base`.
+
+### Changed
+
+- A word that is still being said is not sent until it is whole: 4 of 10 of
+  those were wrong. And only the last five change at once: the ones before wait
+  until it is heard so again, or they would dance while you speak.
+- The first words are sent after 1 s instead of 1.5, and then up to three times
+  per second where the GPU is fast. The CPU still rests twice as long as it
+  works.
+
 ### Fixed
 
 - **A recording is no longer thrown away because the machine was busy for a
