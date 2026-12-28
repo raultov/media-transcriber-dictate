@@ -4,15 +4,15 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-28
 
 ### Added
 
 - **`serve` sends all the words said so far**, not only those of the last 8
   seconds, so a client can write them where the text will go. `ready` lists it
   as `whole-preview`. In 68 recordings of 3 to 38 s in Spanish, English and
-  Russian, 4 % of the words sent with `small` were not in the final text, and
-  10 % with `base`.
+  Russian, 10 % of the words sent with `base` were not in the final text, and
+  with `small`, 4 % on the GPU and 6 % on the CPU.
 
 ### Changed
 
