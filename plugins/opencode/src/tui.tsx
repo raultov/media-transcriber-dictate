@@ -93,8 +93,9 @@ function describe(code: string, message: string): string {
       return "Another program is using the microphone"
     case "DEVICE_LOST":
       return "The microphone was lost while recording; nothing was inserted"
+    // Only before 0.6.0, which goes on.
     case "AUDIO_OVERRUN":
-      return "Some audio was lost while recording; nothing was inserted"
+      return "Some audio was lost while recording; nothing was inserted. Update media-dictate, which no longer gives up"
     default:
       return message
   }
@@ -173,8 +174,8 @@ export default Plugin.define({
 
     const toast = (
       message: string,
-      variant: "info" | "success" | "error" = "info",
-      duration = variant === "error" ? 6000 : 3000,
+      variant: "info" | "success" | "warning" | "error" = "info",
+      duration = variant === "error" || variant === "warning" ? 6000 : 3000,
     ) => context.ui.toast.show({ title: "Dictation", message, variant, duration })
 
     const stopTicker = () => {
@@ -209,9 +210,11 @@ export default Plugin.define({
     }
 
     const deliver = (text: string, language: string | undefined, warnings: readonly string[]) => {
-      if (warnings.length > 0) toast(warnings.join(". "))
+      // All in one toast: another would take its place at once.
+      const tell = (outcome: string, variant: "info" | "success") =>
+        warnings.length === 0 ? toast(outcome, variant) : toast([outcome, ...warnings].join("\n"), "warning")
       if (text.trim() === "") {
-        toast("No speech detected: nothing was inserted")
+        tell("No speech detected: nothing was inserted", "info")
         return
       }
       if (promptMode() === "shell") {
@@ -226,7 +229,7 @@ export default Plugin.define({
         return
       }
       insertDictation(editor, text)
-      toast(language ? `Text inserted · ${languageName(language)}` : "Text inserted", "success")
+      tell(language ? `Text inserted · ${languageName(language)}` : "Text inserted", "success")
     }
 
     /**

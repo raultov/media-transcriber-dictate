@@ -1095,6 +1095,15 @@ def footer(t: Tui) -> tuple[int, str]:
     return row, lines[row].strip()
 
 
+def check_warnings(t: Tui):
+    """What the user should know about the text is said with it."""
+    t.hold_and_say()
+    t.inserted()
+    toasts = t.toasts()
+    ok = "Text inserted · Spanish" in toasts and "1.2 s of audio were lost while recording: check the text" in toasts
+    return ok and t.draft() == [TEXT], {"toasts": toasts}
+
+
 def check_live_words(t: Tui):
     """What is said shows under the prompt, in one line, and is never typed:
     only the final text is. When it does not fit, the last words stay."""
@@ -1208,6 +1217,15 @@ CHECKS = {
     "in-a-session": (check_in_a_session, {"sends": 1}),
     "unfocused-terminal": (check_unfocused_terminal, {"fake": {"delay": 1}}),
     "language-shown": (check_language_shown, {"fake": {"language": "ru"}}),
+    "warnings": (
+        check_warnings,
+        {
+            "fake": {
+                "language": "es",
+                "warnings": ["1.2 s of audio were lost while recording: check the text"],
+            }
+        },
+    ),
     "live-words": (check_live_words, {"fake": {"partials": ["La ONU tiene intención", LONG_WORDS], "delay": 1.5}}),
     "live-words-cancelled": (check_live_words_cancelled, {"fake": {"partials": ["La ONU tiene intención"]}}),
     "missing-binary": (check_missing_binary, {"binary": "/nonexistent/media-dictate"}),

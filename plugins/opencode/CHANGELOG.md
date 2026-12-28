@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [Unreleased]
+
+### Fixed
+
+- The warnings of a dictation are shown with "Text inserted", which took their
+  place at once: that the recording reached its limit, that the GPU failed and
+  the CPU took over, and, with `media-dictate` 0.6.0, that some audio was lost.
+
 ## [0.7.0] - 2026-12-28
 
 ### Added
