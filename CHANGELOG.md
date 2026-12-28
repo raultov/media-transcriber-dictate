@@ -4,6 +4,18 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **A recording is no longer thrown away because the machine was busy for a
+  moment.** On a Mac, 6 of 19 dictations ended as soon as they began, with
+  "Audio was lost while recording, so nothing was kept": macOS had skipped the
+  first hundredth of a second. Now it goes on, and only when half a second or
+  more is missing does a warning say so, with the text.
+- A microphone that is disconnected while you speak does not take what you said
+  with it either: it is transcribed, with a warning.
+
 ## [0.5.0] - 2026-12-28
 
 ### Added

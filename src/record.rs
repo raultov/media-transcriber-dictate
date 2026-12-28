@@ -11,6 +11,10 @@ use crate::keys::{Command, Keys};
 /// How often the wait checks whether the recording ended on its own.
 const TICK: Duration = Duration::from_millis(50);
 
+/// Less audio than this missing is no reason to doubt the text: it is what a
+/// skipped block or two take.
+const NOTICEABLE: Duration = Duration::from_millis(500);
+
 /// The longest recording by default, in seconds.
 pub const DEFAULT_MAX_SECONDS: u64 = 120;
 /// The longest recording that can be asked for, in seconds.
@@ -127,6 +131,15 @@ fn wait(recorder: &Recorder, keys: &Keys) -> Command {
 /// What the user must know about the recording before using the text.
 pub fn capture_warnings(captured: &Captured, max_seconds: u64) -> Vec<String> {
     let mut warnings = Vec::new();
+    if let Some(why) = &captured.interrupted {
+        warnings.push(format!("{why}. This is what was heard until then"));
+    }
+    if captured.missing >= NOTICEABLE {
+        warnings.push(format!(
+            "{:.1} s of audio were lost while recording: check the text",
+            captured.missing.as_secs_f64()
+        ));
+    }
     if captured.limit_reached {
         warnings.push(format!(
             "The recording reached its {max_seconds} s limit and stopped there"
@@ -283,8 +296,21 @@ mod tests {
             samples: vec![0.0; 16],
             limit_reached: false,
             replaced_samples: 0,
+            missing: Duration::from_millis(200),
+            interrupted: None,
         };
         assert!(capture_warnings(&captured, 120).is_empty());
+        captured.interrupted = Some("The microphone was disconnected".to_string());
+        captured.missing = Duration::from_millis(1_240);
+        assert_eq!(
+            capture_warnings(&captured, 120),
+            [
+                "The microphone was disconnected. This is what was heard until then",
+                "1.2 s of audio were lost while recording: check the text"
+            ]
+        );
+        captured.interrupted = None;
+        captured.missing = Duration::ZERO;
         captured.limit_reached = true;
         captured.replaced_samples = 3;
         assert_eq!(

@@ -69,6 +69,10 @@ A dictation:
 - **The limit** (`max_seconds` in the settings, 120 by default) stops the
   recording on its own: `processing` with `limit_reached: true`, then the
   `final`, whose `warnings` say so.
+- **What was said is kept.** When audio is lost while recording, or the
+  microphone goes away after the first second, the rest is transcribed, and the
+  `warnings` of the `final` say so. Servers before 0.6.0 drop the recording
+  instead, with `AUDIO_OVERRUN` or `DEVICE_LOST`.
 - **`partial` is only to be shown.** It comes when the `start` had
   `preview: true`, unless the settings say `preview = false`, and any number
   of times, none included. It holds the words of the last 8 seconds, from `…`
@@ -116,8 +120,8 @@ A dictation:
 | `NO_DEVICE` | No microphone, or none with the name asked for |
 | `MIC_DENIED` | The system denied access to the microphone |
 | `DEVICE_BUSY` | Another program holds the microphone |
-| `DEVICE_LOST` | The microphone went away while recording; nothing was kept |
-| `AUDIO_OVERRUN` | Audio was lost while recording; nothing was kept |
+| `DEVICE_LOST` | The microphone went away as soon as it opened; nothing was kept |
+| `AUDIO_OVERRUN` | Only servers before 0.6.0: audio was lost while recording; nothing was kept |
 | `CAPTURE_FAILED` | Any other recording failure |
 | `DECODE_FAILED` | Whisper failed |
 | `FAILED` | Anything else |

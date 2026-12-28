@@ -4,14 +4,15 @@
 //! into a bounded queue ([`Producer`]): it never blocks, allocates or decodes.
 //! A capture thread owns the source, empties the queue every [`POLL`], mixes
 //! down to mono and converts to 16 kHz as the audio arrives, so stopping only
-//! has to flush the last block. A full queue means lost audio, and the
-//! recording fails rather than return a sentence with a gap in it.
+//! has to flush the last block.
+//!
+//! What was said is never thrown away. A recording goes on when some audio is
+//! lost, and says how much; and one that a failure ends keeps what it has.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use media_transcriber_core::SAMPLE_RATE;
 use ringbuf::traits::{Consumer as _, Producer as _, Split as _};
@@ -21,6 +22,9 @@ use super::resample::{ResampleError, To16k};
 
 /// How often the capture thread empties the queue.
 const POLL: Duration = Duration::from_millis(20);
+/// A recording that fails before this has nothing worth keeping, so its error
+/// is all there is to tell.
+const WORTH_KEEPING: Duration = Duration::from_secs(1);
 
 /// Why a recording failed. Nothing is kept when it does.
 #[derive(Debug, thiserror::Error)]
@@ -35,8 +39,6 @@ pub enum CaptureError {
     Busy(String),
     #[error("The microphone was disconnected or is no longer available: {0}")]
     DeviceLost(String),
-    #[error("Audio was lost while recording, so nothing was kept")]
-    Overrun,
     #[error("The microphone delivers a format that cannot be used: {0}")]
     Unsupported(String),
     #[error("Audio capture failed: {0}")]
@@ -52,13 +54,21 @@ pub struct Format {
     pub channels: u16,
 }
 
+impl Format {
+    /// How long `samples` interleaved samples last.
+    fn duration(self, samples: usize) -> Duration {
+        let per_second = f64::from(self.sample_rate) * f64::from(self.channels);
+        Duration::from_secs_f64(samples as f64 / per_second)
+    }
+}
+
 /// Bounds of one recording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// The recording stops on its own after this long.
     pub max_duration: Duration,
     /// Audio the queue holds while the capture thread is busy. Past it, audio
-    /// is lost and the recording fails.
+    /// is lost.
     pub queue: Duration,
 }
 
@@ -81,6 +91,11 @@ pub struct Captured {
     pub limit_reached: bool,
     /// Samples that were NaN or infinite, replaced by silence.
     pub replaced_samples: usize,
+    /// Audio that never arrived, as when the machine is too busy for it. A few
+    /// hundredths of a second may only be the last block.
+    pub missing: Duration,
+    /// Why it ended before it was stopped, if it did.
+    pub interrupted: Option<String>,
 }
 
 impl Captured {
@@ -89,66 +104,64 @@ impl Captured {
     }
 }
 
-/// What the audio callback and the capture thread share.
-#[derive(Default)]
-struct Shared {
-    /// Samples the queue had no room for.
-    lost: AtomicUsize,
-    /// The first error the source reported.
-    error: Mutex<Option<CaptureError>>,
-}
-
-impl Shared {
-    fn check(&self) -> Result<(), CaptureError> {
-        if let Some(error) = self
-            .error
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            return Err(error);
-        }
-        if self.lost.load(Ordering::Relaxed) > 0 {
-            return Err(CaptureError::Overrun);
-        }
-        Ok(())
-    }
-}
-
 /// The source's end of the queue.
 pub struct Producer {
     queue: HeapProd<f32>,
-    shared: Arc<Shared>,
+    errors: ErrorSink,
 }
 
 impl Producer {
     /// Queues interleaved samples. Never blocks or allocates, so it can run
-    /// in the audio callback; what does not fit is counted as lost.
+    /// in the audio callback; what does not fit is lost, and [`Clock`] misses
+    /// it.
     pub fn push(&mut self, samples: impl ExactSizeIterator<Item = f32>) {
-        let len = samples.len();
-        let pushed = self.queue.push_iter(samples);
-        if pushed < len {
-            self.shared.lost.fetch_add(len - pushed, Ordering::Relaxed);
-        }
+        self.queue.push_iter(samples);
     }
 
     /// Where the source reports a failure, such as a device unplugged.
     pub fn errors(&self) -> ErrorSink {
-        ErrorSink(Arc::clone(&self.shared))
+        self.errors.clone()
     }
 }
 
 /// Reports a source failure to the capture thread, which ends the
 /// recording with it. Only the first report counts.
-#[derive(Clone)]
-pub struct ErrorSink(Arc<Shared>);
+#[derive(Clone, Default)]
+pub struct ErrorSink(Arc<Mutex<Option<CaptureError>>>);
 
 impl ErrorSink {
     pub fn report(&self, error: CaptureError) {
-        let mut slot = self.0.error.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.is_none() {
             *slot = Some(error);
         }
+    }
+
+    fn take(&self) -> Option<CaptureError> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+/// Knows how much audio is missing, from how long it has been arriving. It is
+/// the same whoever lost it: the system, the sound card or a full queue.
+#[derive(Default)]
+struct Clock {
+    /// When the audio began.
+    began: Option<Instant>,
+    arrived: Duration,
+}
+
+impl Clock {
+    /// Some `audio` was there at `now`.
+    fn hear(&mut self, audio: Duration, now: Instant) {
+        self.began
+            .get_or_insert_with(|| now.checked_sub(audio).unwrap_or(now));
+        self.arrived += audio;
+    }
+
+    fn missing(&self, now: Instant) -> Duration {
+        let passed = self.began.map(|began| now.duration_since(began));
+        passed.unwrap_or_default().saturating_sub(self.arrived)
     }
 }
 
@@ -316,11 +329,11 @@ where
     let mut source = open()?;
     let format = source.format();
     let mut pipeline = Pipeline::new(format, max_samples(limits.max_duration))?;
-    let shared = Arc::new(Shared::default());
+    let errors = ErrorSink::default();
     let (queue, mut drain) = HeapRb::<f32>::new(queue_capacity(format, limits.queue)).split();
     source.start(Producer {
         queue,
-        shared: Arc::clone(&shared),
+        errors: errors.clone(),
     })?;
     // The starter may have gone; the recording then ends on Cancel below.
     let _ = ready.send(Started {
@@ -330,35 +343,29 @@ where
     drop(ready);
 
     let mut block = vec![0.0; queue_capacity(format, POLL * 4)];
+    let mut source = Some(source);
     loop {
         let command = match commands.recv_timeout(POLL) {
             Ok(command) => Some(command),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => Some(Control::Cancel),
         };
+        let now = Instant::now();
         match command {
             Some(Control::Cancel) => return Ok(None),
-            Some(Control::Stop) => {
-                // Stop the source first, so no audio arrives after the drain.
-                drop(source);
-                shared.check()?;
-                pipeline.drain(&mut drain, &mut block)?;
-                return pipeline.finish().map(Some);
-            }
-            Some(Control::Tail(samples, reply)) => {
-                shared.check()?;
-                pipeline.drain(&mut drain, &mut block)?;
-                // Whoever asked may have gone.
-                let _ = reply.send(pipeline.tail(samples));
-            }
-            None => {
-                shared.check()?;
-                pipeline.drain(&mut drain, &mut block)?;
-                if pipeline.reached_limit() {
-                    drop(source);
-                    return pipeline.finish().map(Some);
-                }
-            }
+            // Before the last drain, so no audio arrives after it.
+            Some(Control::Stop) => source = None,
+            _ => {}
+        }
+        let failure = errors.take();
+        pipeline.drain(&mut drain, &mut block, now)?;
+        if let Some(Control::Tail(samples, reply)) = command {
+            // Whoever asked may have gone.
+            let _ = reply.send(pipeline.tail(samples));
+        }
+        if source.is_none() || failure.is_some() || pipeline.reached_limit() {
+            drop(source);
+            return pipeline.finish(failure, now).map(Some);
         }
     }
 }
@@ -375,7 +382,8 @@ fn queue_capacity(format: Format, duration: Duration) -> usize {
 
 /// Interleaved source audio in, 16 kHz mono out.
 struct Pipeline {
-    channels: usize,
+    format: Format,
+    clock: Clock,
     resampler: To16k,
     /// Samples of a frame split across two blocks.
     carry: Vec<f32>,
@@ -394,7 +402,8 @@ impl Pipeline {
             )));
         }
         Ok(Self {
-            channels: usize::from(format.channels),
+            format,
+            clock: Clock::default(),
             resampler: To16k::new(format.sample_rate)?,
             carry: Vec::new(),
             mono: Vec::new(),
@@ -405,14 +414,25 @@ impl Pipeline {
     }
 
     /// Empties the queue into the pipeline.
-    fn drain(&mut self, queue: &mut HeapCons<f32>, block: &mut [f32]) -> Result<(), ResampleError> {
+    fn drain(
+        &mut self,
+        queue: &mut HeapCons<f32>,
+        block: &mut [f32],
+        now: Instant,
+    ) -> Result<(), ResampleError> {
+        let mut samples = 0;
         loop {
             let popped = queue.pop_slice(block);
             if popped == 0 {
-                return Ok(());
+                break;
             }
+            samples += popped;
             self.push(&block[..popped])?;
         }
+        if samples > 0 {
+            self.clock.hear(self.format.duration(samples), now);
+        }
+        Ok(())
     }
 
     fn push(&mut self, interleaved: &[f32]) -> Result<(), ResampleError> {
@@ -420,9 +440,10 @@ impl Pipeline {
             return Ok(());
         }
         self.carry.extend_from_slice(interleaved);
-        let whole = self.carry.len() - self.carry.len() % self.channels;
+        let channels = usize::from(self.format.channels);
+        let whole = self.carry.len() - self.carry.len() % channels;
         self.mono.clear();
-        self.replaced_samples += downmix(&self.carry[..whole], self.channels, &mut self.mono);
+        self.replaced_samples += downmix(&self.carry[..whole], channels, &mut self.mono);
         self.carry.drain(..whole);
         self.resampler.push(&self.mono, &mut self.out)
     }
@@ -440,7 +461,14 @@ impl Pipeline {
         }
     }
 
-    fn finish(self) -> Result<Captured, CaptureError> {
+    /// The recording, which ended at `now`, because of `failure` if there was
+    /// one.
+    fn finish(self, failure: Option<CaptureError>, now: Instant) -> Result<Captured, CaptureError> {
+        let interrupted = match failure {
+            Some(failure) if self.out.len() < max_samples(WORTH_KEEPING) => return Err(failure),
+            failure => failure.map(|failure| failure.to_string()),
+        };
+        let missing = self.clock.missing(now);
         let limit_reached = self.reached_limit();
         let mut samples = self.out;
         if !limit_reached {
@@ -454,6 +482,8 @@ impl Pipeline {
             samples,
             limit_reached,
             replaced_samples: self.replaced_samples,
+            missing,
+            interrupted,
         })
     }
 }
@@ -581,29 +611,59 @@ mod tests {
     }
 
     #[test]
-    fn test_a_full_queue_fails_the_recording() {
-        // A queue of 5 ms, filled at once with 2 s of audio.
+    fn test_a_full_queue_does_not_end_the_recording() {
+        // A queue of 5 ms, and 2 s of audio in blocks of 10 ms.
         let source = Synthetic::new(format(48_000, 1), sine(48_000, 440.0, 0.5, 2.0));
         let limits = Limits {
             queue: Duration::from_millis(5),
             ..Limits::default()
         };
-        let err = record_all(source, limits).unwrap_err();
-        assert!(matches!(err, CaptureError::Overrun), "{err:?}");
+        let captured = record_all(source, limits).unwrap();
+        assert!(!captured.samples.is_empty());
+        assert!(captured.samples.len() < 32_000 / 2);
+        assert_eq!(captured.interrupted, None);
     }
 
     #[test]
-    fn test_a_lost_device_fails_the_recording() {
-        let source = Synthetic::new(
-            format(48_000, 2),
-            interleave(&sine(48_000, 440.0, 0.5, 1.0), 2),
-        )
-        .failing_after(10, || CaptureError::DeviceLost("unplugged".to_string()));
-        let err = record_all(source, Limits::default()).unwrap_err();
+    fn test_the_clock_misses_what_does_not_arrive() {
+        let (start, ms) = (Instant::now(), Duration::from_millis);
+        let mut clock = Clock::default();
+        assert_eq!(clock.missing(start + ms(900)), Duration::ZERO);
+        // The microphone took a while to open: nothing was lost.
+        clock.hear(ms(100), start + ms(1_000));
+        clock.hear(ms(400), start + ms(1_400));
+        assert_eq!(clock.missing(start + ms(1_400)), Duration::ZERO);
+        clock.hear(ms(100), start + ms(2_100));
+        assert_eq!(clock.missing(start + ms(2_100)), ms(600));
+        // It may also go a bit ahead.
+        clock.hear(ms(800), start + ms(2_200));
+        assert_eq!(clock.missing(start + ms(2_200)), Duration::ZERO);
+    }
+
+    /// Two seconds of a device that is unplugged after `blocks` blocks of
+    /// 10 ms.
+    fn unplugged_after(blocks: usize) -> Synthetic {
+        let stereo = interleave(&sine(48_000, 440.0, 0.5, 2.0), 2);
+        Synthetic::new(format(48_000, 2), stereo)
+            .failing_after(blocks, || CaptureError::DeviceLost("unplugged".to_string()))
+    }
+
+    #[test]
+    fn test_a_device_lost_at_once_fails_the_recording() {
+        let err = record_all(unplugged_after(50), Limits::default()).unwrap_err();
         assert!(
             matches!(err, CaptureError::DeviceLost(ref m) if m == "unplugged"),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn test_a_device_lost_later_ends_the_recording_and_keeps_it() {
+        let captured = record_all(unplugged_after(150), Limits::default()).unwrap();
+        assert_eq!(captured.samples.len(), 24_000);
+        let why = captured.interrupted.unwrap();
+        assert!(why.contains("unplugged"), "{why}");
+        assert!(!captured.limit_reached);
     }
 
     #[test]

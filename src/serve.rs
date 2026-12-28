@@ -141,7 +141,6 @@ pub enum Code {
     MicDenied,
     DeviceBusy,
     DeviceLost,
-    AudioOverrun,
     CaptureFailed,
     DecodeFailed,
     Failed,
@@ -166,7 +165,6 @@ fn code_for(failure: &DictateError) -> Code {
             CaptureError::Denied(_) => Code::MicDenied,
             CaptureError::Busy(_) => Code::DeviceBusy,
             CaptureError::DeviceLost(_) => Code::DeviceLost,
-            CaptureError::Overrun => Code::AudioOverrun,
             _ => Code::CaptureFailed,
         };
     }

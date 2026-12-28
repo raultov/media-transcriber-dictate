@@ -604,10 +604,6 @@ fn test_errors_map_to_codes() {
             Code::DeviceLost,
         ),
         (
-            DictateError::Capture(CaptureError::Overrun),
-            Code::AudioOverrun,
-        ),
-        (
             DictateError::Capture(CaptureError::Backend("x".into())),
             Code::CaptureFailed,
         ),

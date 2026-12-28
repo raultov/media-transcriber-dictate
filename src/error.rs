@@ -19,7 +19,7 @@ pub enum Exit {
     InferenceFailed = 5,
     /// The audio holds no speech, so there is no text to insert.
     NoSpeech = 6,
-    /// The microphone could not record, or audio was lost while it did.
+    /// The microphone could not record.
     CaptureFailed = 7,
     /// The user cancelled the recording: nothing was written.
     Cancelled = 8,
@@ -139,7 +139,7 @@ mod tests {
         assert_eq!(DictateError::Output(closed()).exit(), Exit::Failure);
         assert_eq!(DictateError::Trial(closed()).exit(), Exit::Failure);
         assert_eq!(
-            DictateError::Capture(CaptureError::Overrun).exit(),
+            DictateError::Capture(CaptureError::DeviceLost("x".into())).exit(),
             Exit::CaptureFailed
         );
         assert_eq!(DictateError::Download("x".into()).exit(), Exit::Failure);

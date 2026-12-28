@@ -216,8 +216,9 @@ recording is killed with `SIGTERM`, `SIGHUP` or `SIGINT`, which cancel it.
 
 The audio only lives in memory, converted to 16 kHz mono as it arrives, and
 is dropped after the transcription: no audio file is written. A bad option
-or a missing model fails before the microphone opens. If audio is lost or
-the input fails while recording, nothing is kept.
+or a missing model fails before the microphone opens. If half a second of
+audio or more is lost while recording, or the input fails, what was heard is
+transcribed, and a warning says so.
 
 On Linux the default input is ALSA's `default`, which PipeWire or
 PulseAudio route to the input chosen in the system settings. If that input
@@ -405,7 +406,7 @@ diagnostics are silenced; `--native-logs` keeps them on stderr.
 | 4 | Invalid audio, option or setting |
 | 5 | Decoding failed |
 | 6 | No speech: nothing written, nothing to insert |
-| 7 | The microphone could not record, or audio was lost while it did |
+| 7 | The microphone could not record |
 | 8 | Cancelled: nothing written |
 
 ## Diagnostic: transcribe a WAV file
