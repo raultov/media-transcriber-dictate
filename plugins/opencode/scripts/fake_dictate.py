@@ -12,10 +12,12 @@ FAKE_DICTATE holds a JSON object with the behaviour, all keys optional:
                  each dictation, the last one for all that follow
     certain      whether that is beyond doubt (default true)
     old          answer as media-dictate 0.3.0, which leaves it to the client
-                 whether to ask for live words
+                 whether to ask for live words, or "last-words" for 0.5.0,
+                 which only sends the last ones
     gpu          the models that use the GPU
-    partials     the words sent while recording, one every 0.6 s, to a client
-                 that asks for them
+    partials     the words sent while recording, to a client that asks for
+                 them (default the first ones of the text)
+    every        seconds before each of those (default 0.6)
     warnings     the final's warnings
     open_delay   seconds the microphone takes to open
     delay        seconds between `processing` and `final`
@@ -105,8 +107,8 @@ class Fake:
         self.emit(type="recording", id=id, device="Fake microphone", sample_rate=48000, channels=1)
         if (seconds := self.config.get("die_after")) and self.first_server():
             self.later(seconds, os._exit, 3)
-        for i, text in enumerate(self.config.get("partials", []) if self.preview else []):
-            self.later(0.6 * (i + 1), self.partial, id, text)
+        for i, text in enumerate(self.config.get("partials", ["Prueba"]) if self.preview else []):
+            self.later(self.config.get("every", 0.6) * (i + 1), self.partial, id, text)
         if seconds := self.config.get("limit_after"):
             self.later(seconds, self.finish, id, True)
 
@@ -158,8 +160,9 @@ class Fake:
 
     def serve(self) -> None:
         self.log(f"serve {os.getpid()}")
-        paced = [] if self.config.get("old") else ["paced-preview"]
-        self.emit(type="ready", version="fake", capabilities=["batch", "cancel", "preview", *paced])
+        old = self.config.get("old")
+        newer = {None: ["paced-preview", "whole-preview"], "last-words": ["paced-preview"]}.get(old, [])
+        self.emit(type="ready", version="fake", capabilities=["batch", "cancel", "preview", *newer])
         for line in sys.stdin:
             request = json.loads(line)
             kind, id = request.get("type"), request.get("id")

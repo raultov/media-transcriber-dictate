@@ -13,13 +13,16 @@ the text into the prompt, and which OpenCode versions it has been checked on.
    `◌ opening microphone…` until the server answers `recording`, then
    `● REC 0:03`: the microphone really is open, and the user can speak. The
    server loads the model meanwhile.
-3. Releasing Space, another tap, Enter or `<leader>d` send `stop`; the footer
+3. While the user speaks, each `partial` brings the words so far. The plugin
+   writes them at the cursor as described below, in place of those of the one
+   before.
+4. Releasing Space, another tap, Enter or `<leader>d` send `stop`; the footer
    says `transcribing…`.
-4. The server answers `final` with the text, which the plugin inserts at the
-   cursor as described below, and a toast says in which language it heard it.
-   An empty text inserts nothing.
-5. Esc sends `cancel`, while recording or transcribing; a result that still
-   arrives is ignored.
+5. The server answers `final` with the text, which takes the place of the words
+   or, if there are none, goes in at the cursor. A toast says in which language
+   it was heard, and any warnings. An empty text inserts nothing.
+6. Esc takes the words out and sends `cancel`, while recording or transcribing;
+   a result that still arrives is ignored.
 
 From `start` to the text, the plugin keeps its own input mode, so Enter
 never sends the draft before the dictation is in it. When OpenCode exits,
@@ -96,6 +99,26 @@ draft with no model reachable and reading the stored message:
 | It works under a dialog and with the terminal out of focus | The user does not have to wait looking at the prompt |
 | It submits nothing, even if the text starts with `/` or `!` | Insertion cannot send a message or run a command |
 
+### The words while they are said
+
+They change until the text is final, and what the user does with the draft
+meanwhile must survive that. Each time, `LiveText` (`src/draft.ts`) undoes the
+last insertion and makes a new one, so only the last leaves a trace in the
+history: one undo takes the whole dictation out. An OpenTUI mark on the words
+dims them, and says where they are if the user edits something else.
+
+| What the user does while speaking | What happens |
+|---|---|
+| Nothing | The cursor goes ahead of the words, in the color of errors, red in most themes |
+| Moves the cursor | It stays where the user put it |
+| Types somewhere else | It stays. From then on the words are replaced where they are, and undoing takes more steps |
+| Changes the words | They stay as the user left them, also when the final text comes, and a toast says so |
+| Deletes them all | They do not come back until the final text, which goes in at the cursor |
+| Selects something in the draft | The words wait until nothing is selected, or they would replace it |
+| Goes to another session | They go on in the prompt on screen, as the final text. The draft of the other session keeps those it had |
+
+If the server fails or dies, the words that are there stay.
+
 Up to version 0.1.1 the plugin used the external editor instead: it ran
 `prompt.editor` with `VISUAL=media-dictate insert <file>`. That only wrote at
 the end of the draft, expanded collapsed pastes and made the screen blink.
@@ -113,14 +136,15 @@ reaches the prompt, but `!` stays literal text there instead of switching to
 shell mode. Dictation is refused in shell mode, where the draft is a command
 that Enter would run.
 
-Errors from the server show as a toast and leave the draft as it was: a
-missing model, with the command that installs it; a microphone that is
-busy, denied or lost; a server that died, which the next dictation starts
-again.
+Errors from the server show as a toast: a missing model, with the command that
+installs it; a microphone that is busy, denied or lost; a server that died,
+which the next dictation starts again. They leave the draft as it was, or with
+the words heard until then.
 
-Once the server sends the first words, the plugin replaces the whole
-`prompt.footer` with them, in the same line, and gives it back when the
-dictation ends. Only what fits is shown, from the end.
+A server before 0.6.0 only sends the last words, which are of no use in the
+draft. With one, the plugin replaces the whole `prompt.footer` with them, in the
+same line, and gives it back when the dictation ends. Only what fits is shown,
+from the end.
 
 ## Checked behaviour
 
@@ -134,7 +158,8 @@ process is left once the TUI is gone.
 
 Most checks give the plugin `scripts/fake_dictate.py` as its binary. It
 speaks the protocol with canned answers, «Prueba de dictado» by default, so
-delays, errors and crashes can be staged. The `real-*` checks run the real
+delays, errors and crashes can be staged. It sends `Prueba` while recording, so
+all of them have words that change. The `real-*` checks run the real
 binary with the real models; `real-clip`, `real-hold-clip` and
 `real-live-words` play a clip into a temporary PipeWire sink that the
 dictation records from. A held Space
@@ -185,8 +210,13 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `in-a-session` | The same in a session's prompt, which is not the start screen's |
 | `unfocused-terminal` | The terminal loses the focus while transcribing: inserted |
 | `language-shown` | The toast says «Text inserted · Russian» |
-| `live-words` | The words sent while recording take the footer, in one line that does not move the screen; of a long text, the last ones. They are never in the draft, and are gone once the text is |
-| `live-words-cancelled` | Esc takes them away, and the next dictation starts without them |
+| `warnings` | What the user should know about the text shows with «Text inserted» |
+| `live-words` | The words sent while recording are in the draft, dimmed and with the cursor ahead in another color; the final text takes their place, in the color of the rest, and the cursor has its own again. One undo leaves the draft as it was |
+| `live-words-cancelled` | Esc takes them out of the middle of the draft, and the cursor is where it was; the next dictation starts without them |
+| `live-words-typing` | What is typed after them stays there, and the cursor with it |
+| `live-words-edited` | Once two letters of them are deleted, no other words come, and the final text does not replace them; a toast says so |
+| `live-words-kept` | The server exits while recording: the words stay, as any other text |
+| `live-words-below` | With `media-dictate` 0.5.0, the words take the footer, in one line that does not move the screen; of a long text, the last ones. They are never in the draft, and are gone once the text is |
 | `missing-binary` | Wrong `binary` option: error toast, draft unchanged |
 | `under-dialog` | A dialog opens while recording: the text goes into the prompt, not into the dialog |
 | `remote-server` | TUI connected with `--server` to `opencode serve` in another process: inserted; the plugin and the binary run on the client |
@@ -204,7 +234,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `real-silence` | Real binary, 2 s of silence: «No speech detected», draft unchanged |
 | `real-clip` | Real binary, `jfk.wav` played into a PipeWire sink: `Revisa And so, my fellow Americans, ask not…` |
 | `real-hold-clip` | The same, holding Space while it plays |
-| `real-live-words` | The words of `jfk.wav` show while it plays |
+| `real-live-words` | The words of `jfk.wav` grow in the draft while it plays, and the final text takes their place |
 
 ### Results
 

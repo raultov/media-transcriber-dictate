@@ -7,6 +7,16 @@ the `media-dictate` binary it runs.
 
 ## [Unreleased]
 
+### Added
+
+- **The words appear in the prompt as you say them**, dimmed, with the cursor
+  ahead of them in red, and the final text takes their place. Esc leaves the
+  draft as it was, one undo takes the whole dictation out, and what you type
+  meanwhile stays. It needs `media-dictate` 0.6.0; with 0.3.0 to 0.5.0, the last
+  words still show in the footer.
+- If `media-dictate` fails while you speak, the words heard until then stay in
+  the prompt.
+
 ### Fixed
 
 - The warnings of a dictation are shown with "Text inserted", which took their

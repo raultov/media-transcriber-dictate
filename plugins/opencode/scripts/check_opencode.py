@@ -32,6 +32,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -54,6 +55,7 @@ UTF8 = "ñandú — «código» über ✓"
 BLACKHOLE = "http://127.0.0.1:9"
 LOOP_SINK, LOOP_SOURCE = "oc_dictate_check_sink", "oc_dictate_check_src"
 HINT = "hold Space to dictate"
+FIRST_WORDS = "La ONU tiene intención"
 LONG_WORDS = " ".join(["Revisa el componente de React y dime por qué se vuelve a pintar"] * 4) + " ahora mismo"
 # A plugin that opens a dialog with an input on F9, in any mode: OpenCode's own
 # dialogs open by themselves too, as when a tool asks for permission.
@@ -121,6 +123,20 @@ class Tui:
 
     def screen(self) -> str:
         return tmux("capture-pane", "-p", "-t", self.name)
+
+    def color(self, word: str) -> str:
+        """The color `word` is written in, as the terminal is told it."""
+        for line in tmux("capture-pane", "-e", "-p", "-t", self.name).splitlines():
+            before, found, _ = line.partition(word)
+            if found:
+                return (["", *re.findall(r"\x1b\[[\d;]*?(38;2;[\d;]+)m|\x1b\[39m", before)])[-1]
+        return "not there"
+
+    def cursor(self) -> tuple[str, str]:
+        """What is written right before the cursor, and the cursor's color."""
+        seen = tmux("display-message", "-p", "-t", self.name, "#{cursor_x} #{cursor_y} #{cursor_colour}")
+        x, y, color = seen.strip("\n").split(" ")
+        return self.screen().splitlines()[int(y)][: int(x)], color
 
     def keys(self, *keys: str, pause: float = 0.35) -> None:
         for key in keys:
@@ -1105,8 +1121,106 @@ def check_warnings(t: Tui):
 
 
 def check_live_words(t: Tui):
-    """What is said shows under the prompt, in one line, and is never typed:
-    only the final text is. When it does not fit, the last words stay."""
+    """What is said goes to the prompt while it is said, dimmed and with the
+    cursor ahead in another color, until the final text takes its place. One
+    undo takes it all out."""
+    t.type("Revisa")
+    normal, (_, still) = t.color("Revisa"), t.cursor()
+    t.dictate_start()
+    t.wait_for(lambda s: "tiene intención" in s, 5, "the first words")
+    first, dimmed, (ahead, moving) = t.draft(), t.color("intención"), t.cursor()
+    t.wait_for(lambda s: "ahora mismo" in s, 5, "the last words")
+    long, recording = t.draft(), "● REC" in t.screen()
+    t.keys("Enter")
+    waiting = t.draft()
+    t.inserted()
+    time.sleep(0.5)
+    final, solid, (_, after) = t.draft(), t.color("dictado"), t.cursor()
+    t.type("\x1b[45;5u")  # Ctrl+-, which undoes
+    ok = (
+        first == ["Revisa La ONU tiene intención"]
+        and ahead.endswith("intención")
+        and " ".join(long) == f"Revisa {LONG_WORDS}"
+        and recording
+        and waiting == long
+        and final == [f"Revisa {TEXT}"]
+        and t.draft() == ["Revisa"]
+        and normal == solid != dimmed
+        and still == after != moving
+    )
+    colors = {"text": [normal, dimmed, solid], "cursor": [still, moving, after]}
+    return ok, {"first": first, "long": long[-1:], "final": final, "undone": t.draft(), "colors": colors}
+
+
+def check_live_words_cancelled(t: Tui):
+    """They go with the dictation, and the next one starts without them."""
+    t.type("Revisa hoy")
+    t.keys("Left", "Left", "Left", "Left", pause=0.1)
+    _, still = t.cursor()
+    t.dictate_start()
+    t.wait_for(lambda s: "tiene intención" in s, 5, "the first words")
+    during = t.draft()
+    t.keys("Escape")
+    t.wait_for(lambda s: "Dictation cancelled" in s, 5, "the cancellation")
+    after, (ahead, color) = t.draft(), t.cursor()
+    t.dictate_start()
+    again = t.draft()
+    t.keys("Enter")
+    t.inserted()
+    ok = (
+        during == ["Revisa La ONU tiene intención hoy"]
+        and after == again == ["Revisa hoy"]
+        and ahead.endswith("Revisa")
+        and color == still
+        and t.draft() == [f"Revisa {TEXT} hoy"]
+    )
+    return ok, {"during": during, "after": after, "draft": t.draft()}
+
+
+def check_live_words_typing(t: Tui):
+    """What the user types around the words meanwhile stays."""
+    t.type("Revisa")
+    t.dictate_start()
+    t.wait_for(lambda s: "tiene intención" in s, 5, "the first words")
+    t.type(" y dime")
+    t.wait_for(lambda s: "de completar" in s, 5, "the next words")
+    during, (ahead, _) = t.draft(), t.cursor()
+    t.keys("Enter")
+    t.inserted()
+    ok = during == ["Revisa La ONU tiene intención de completar y dime"] and ahead.endswith("y dime")
+    return ok and t.draft() == [f"Revisa {TEXT} y dime"], {"during": during, "draft": t.draft()}
+
+
+def check_live_words_edited(t: Tui):
+    """Once the user changes the words, they are the user's."""
+    t.type("Revisa")
+    t.dictate_start()
+    t.wait_for(lambda s: "tiene intención" in s, 5, "the first words")
+    t.keys("BSpace", "BSpace", pause=0.1)
+    mine = t.draft()
+    time.sleep(1.5)  # the next words come meanwhile
+    during = t.draft()
+    t.keys("Enter")
+    t.wait_for(lambda s: "You changed the words" in s, 5, "the notice")
+    ok = mine == during == t.draft() == ["Revisa La ONU tiene intenci"]
+    return ok, {"during": during, "draft": t.draft(), "toast": t.toasts()}
+
+
+def check_live_words_kept(t: Tui):
+    """If the server dies, what was heard until then is not lost."""
+    t.type("Revisa")
+    normal = t.color("Revisa")
+    t.dictate_start()
+    t.wait_for(lambda s: "media-dictate stopped" in s, 6, "the crash report")
+    kept = "stay in the prompt" in t.toasts()
+    ok = kept and t.draft() == ["Revisa La ONU tiene intención"] and t.color("intención") == normal
+    return ok, {"draft": t.draft(), "toast": t.toasts()}
+
+
+def check_live_words_below(t: Tui):
+    """An older media-dictate only sends the last words: they show under the
+    prompt, in one line, and are never typed. When they do not fit, the last
+    ones stay."""
     t.type("Revisa")
     row, before = footer(t)
     t.dictate_start()
@@ -1135,36 +1249,23 @@ def check_live_words(t: Tui):
     return ok, {"first": first[1], "long": long[1][-60:], "waiting": waiting[1][:40], "after": after[1][-40:]}
 
 
-def check_live_words_cancelled(t: Tui):
-    """They go with the dictation, and the next one starts without them."""
-    t.type("Revisa")
-    t.dictate_start()
-    t.wait_for(lambda s: "tiene intención" in s, 5, "the first words")
-    t.keys("Escape")
-    t.wait_for(lambda s: "Dictation cancelled" in s, 5, "the cancellation")
-    gone = "tiene intención" not in t.screen()
-    t.dictate_start()
-    again = "tiene intención" not in footer(t)[1]
-    t.keys("Enter")
-    t.inserted()
-    return gone and again and t.draft() == [f"Revisa {TEXT}"], {"gone": gone, "again": again, "draft": t.draft()}
-
-
 def check_live_words_real(t: Tui):
-    """The words of the clip show while it plays, with the real binary."""
+    """The words of the clip go to the prompt while it plays, with the real
+    binary, and the final text takes their place."""
+    t.type("Revisa")
     t.dictate_start(timeout=15)
     playing = threading.Thread(target=play_clip, args=(t,))
     playing.start()
-    seen = []
+    seen = [["Revisa"]]
     while playing.is_alive():
-        line = footer(t)[1]
-        if line.startswith("● 0:") and (not seen or seen[-1] != line):
-            seen.append(line)
-        time.sleep(0.2)
+        if (draft := t.draft()) != seen[-1]:
+            seen.append(draft)
+        time.sleep(0.1)
     t.keys("Enter")
     t.inserted(timeout=60)
-    text = " ".join(t.draft())
-    return len(seen) > 2 and t.clip_text in text, {"seen": len(seen), "last": seen[-1:], "draft": text[:80]}
+    drafts = [" ".join(draft) for draft in [*seen, t.draft()]]
+    ok = len(seen) > 4 and all(draft.startswith("Revisa") for draft in drafts) and t.clip_text in drafts[-1]
+    return ok and drafts[-1].count(t.clip_text) == 1, {"seen": len(seen), "last": drafts[-2], "draft": drafts[-1]}
 
 
 def check_language_shown(t: Tui):
@@ -1226,8 +1327,18 @@ CHECKS = {
             }
         },
     ),
-    "live-words": (check_live_words, {"fake": {"partials": ["La ONU tiene intención", LONG_WORDS], "delay": 1.5}}),
-    "live-words-cancelled": (check_live_words_cancelled, {"fake": {"partials": ["La ONU tiene intención"]}}),
+    "live-words": (check_live_words, {"fake": {"partials": [FIRST_WORDS, LONG_WORDS], "every": 1.2, "delay": 1.5}}),
+    "live-words-cancelled": (check_live_words_cancelled, {"fake": {"partials": [FIRST_WORDS]}}),
+    "live-words-typing": (
+        check_live_words_typing,
+        {"fake": {"partials": [FIRST_WORDS, f"{FIRST_WORDS} de completar"], "every": 1.5}},
+    ),
+    "live-words-edited": (check_live_words_edited, {"fake": {"partials": [FIRST_WORDS, LONG_WORDS], "every": 1.2}}),
+    "live-words-kept": (check_live_words_kept, {"fake": {"partials": [FIRST_WORDS], "die_after": 1.5}}),
+    "live-words-below": (
+        check_live_words_below,
+        {"fake": {"old": "last-words", "partials": [FIRST_WORDS, LONG_WORDS], "delay": 1.5}},
+    ),
     "missing-binary": (check_missing_binary, {"binary": "/nonexistent/media-dictate"}),
     "under-dialog": (check_under_dialog, {}),
     "remote-server": (check_toggle_appends_after_text, {"remote": True}),
@@ -1249,7 +1360,7 @@ CHECKS = {
             }
         },
     ),
-    "server-dies": (check_server_dies, {"fake": {"die_after": 1}}),
+    "server-dies": (check_server_dies, {"fake": {"die_after": 1, "partials": []}}),
     "limit-reached": (check_limit_reached, {"fake": {"limit_after": 1.5}}),
     "server-reused": (check_server_reused, {}),
     "chunked-utf8": (check_chunked_utf8, {"fake": {"text": UTF8, "chunked": True}}),

@@ -5,16 +5,19 @@
  * presses Enter.
  *
  * Holding Space records, or tapping it, as `/voice` says, or another key the
- * user chose; a shortcut starts and stops too. The plugin talks to `media-dictate serve`, started the first
- * time the user dictates. The microphone only opens on `start`, and the
- * footer shows «● REC» once it really is open, and then the last words heard.
- * A while after OpenCode starts, `media-dictate` makes sure the GPU is ready.
+ * user chose; a shortcut starts and stops too. The plugin talks to
+ * `media-dictate serve`, started the first time the user dictates. The
+ * microphone only opens on `start`, and the footer shows «● REC» once it
+ * really is open. The words go to the prompt as they are said, dimmed until
+ * the final text takes their place. A while after OpenCode starts,
+ * `media-dictate` makes sure the GPU is ready.
  */
 import { Plugin } from "@opencode/plugin/tui"
 import type { DialogSelectOptions } from "@opencode/plugin/tui/context"
+import type { EditBufferRenderable } from "@opentui/core"
 import { Show, createEffect, createSignal } from "solid-js"
 import { findBinary } from "./binary.js"
-import { type Editor, eraseSpaces, insertDictation } from "./draft"
+import { type LiveEditor, LiveText, eraseSpaces, insertDictation } from "./draft"
 import { PLUGIN_ID } from "./id"
 import { type Languages, languages, namesOf, separate } from "./languages"
 import { lastWords } from "./live"
@@ -118,6 +121,9 @@ function languageName(code: string): string {
   }
 }
 
+/** Whether words that change can be shown in `editor`, as they can in the prompt. */
+const showsLiveText = (editor: EditBufferRenderable): editor is EditBufferRenderable & LiveEditor => "extmarks" in editor
+
 function clock(ms: number): string {
   const secs = Math.max(0, Math.floor(ms / 1000))
   return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`
@@ -130,7 +136,7 @@ export default Plugin.define({
     const [phase, setPhase] = createSignal<Phase>("idle")
     const [startedAt, setStartedAt] = createSignal(0)
     const [now, setNow] = createSignal(0)
-    /** The last words heard, while they are said. Only to be seen. */
+    /** The words so far, when they cannot be shown in the prompt but in the footer. */
     const [heard, setHeard] = createSignal("")
     // Which mode the visible prompt is in, as its footer slot reports it. In
     // shell mode the draft is a command, and Enter would run the dictation.
@@ -170,7 +176,9 @@ export default Plugin.define({
     /** The key is held for a dictation that waits for the text of the one before. */
     let queued = false
     /** The prompt the dictation started from. */
-    let target: (Editor & { readonly isDestroyed: boolean }) | null = null
+    let target: EditBufferRenderable | null = null
+    /** Its words in the prompt, while they are said. */
+    let live: LiveText | undefined
 
     const toast = (
       message: string,
@@ -197,8 +205,27 @@ export default Plugin.define({
       return mode === "base" || mode === RECORDING_MODE ? context.renderer.currentFocusedEditor : null
     }
 
+    /**
+     * The prompt the dictation goes to: the one it started from, even under a
+     * dialog, or the one on screen if the user has gone to another session
+     * meanwhile.
+     */
+    const destination = () => (target && !target.isDestroyed ? target : promptEditor())
+
+    /** The words in the prompt, unless it is gone and they with it. */
+    const wordsThere = () => (live?.isGone ? undefined : live)
+
+    /** The cursor shows where the words go, in another colour until they are final. */
+    const colorCursor = (dictating: boolean) => {
+      const editor = destination()
+      const { text } = context.theme
+      if (editor) editor.cursorColor = dictating ? text.feedback.error.base : text.base
+    }
+
     /** Back to idle: leaves the recording mode and forgets the dictation. */
     const finish = () => {
+      colorCursor(false)
+      live = undefined
       current = undefined
       queued = false
       setHeard("")
@@ -209,26 +236,61 @@ export default Plugin.define({
       setPhase("idle")
     }
 
-    const deliver = (text: string, language: string | undefined, warnings: readonly string[]) => {
+    /** The dictation failed. What was heard until then is better than nothing. */
+    const fail = (why: string, ifNothing = "") => {
+      const kept = wordsThere()?.keep() ?? false
+      finish()
+      toast(why + (kept ? ". The words heard until then stay in the prompt" : ifNothing), "error")
+    }
+
+    /** The words so far go to the prompt, or to the footer if that cannot be. */
+    const onWords = (text: string) => {
+      const editor = destination()
+      // A media-dictate before 0.6.0 only sends the last ones.
+      if (!server.can("whole-preview") || promptMode() === "shell" || !editor || !showsLiveText(editor)) {
+        setHeard(text)
+        return
+      }
+      if (!live?.isIn(editor)) {
+        const dimmed = () => editor.syntaxStyle?.registerStyle("media-dictate", { fg: context.theme.text.muted })
+        live = new LiveText(editor, dimmed)
+        // It may be another prompt than the one it started from.
+        colorCursor(true)
+      }
+      live.show(text)
+    }
+
+    /** The text, in place of the words that are `there`. */
+    const deliver = (
+      text: string,
+      language: string | undefined,
+      warnings: readonly string[],
+      there: LiveText | undefined,
+    ) => {
       // All in one toast: another would take its place at once.
       const tell = (outcome: string, variant: "info" | "success") =>
         warnings.length === 0 ? toast(outcome, variant) : toast([outcome, ...warnings].join("\n"), "warning")
       if (text.trim() === "") {
+        there?.remove()
         tell("No speech detected: nothing was inserted", "info")
         return
       }
       if (promptMode() === "shell") {
+        there?.remove()
         toast("The prompt is in shell mode now: the dictation was not inserted", "error")
         return
       }
-      // The prompt it started from, even under a dialog; the one on screen if
-      // the user has gone to another session meanwhile.
-      const editor = target && !target.isDestroyed ? target : promptEditor()
+      const editor = destination()
       if (!editor) {
         toast("No prompt on screen: the dictation was not inserted", "error")
         return
       }
-      insertDictation(editor, text)
+      if (!there?.isIn(editor)) {
+        insertDictation(editor, text)
+      } else if (!there.settle(text)) {
+        tell("You changed the words meanwhile: they stay as you left them", "info")
+        return
+      }
       tell(language ? `Text inserted · ${languageName(language)}` : "Text inserted", "success")
     }
 
@@ -263,9 +325,10 @@ export default Plugin.define({
           setNow(Date.now())
           ticker = setInterval(() => setNow(Date.now()), 250)
           setPhase("recording")
+          colorCursor(true)
           break
         case "partial":
-          setHeard(event.text)
+          onWords(event.text)
           break
         case "processing":
           stopTicker()
@@ -274,8 +337,9 @@ export default Plugin.define({
           break
         case "final": {
           const next = queued
+          const there = wordsThere()
           finish()
-          deliver(event.text, event.language, event.warnings)
+          deliver(event.text, event.language, event.warnings, there)
           if (event.languageCertain && event.language) onLanguage(event.language)
           if (next) startHeld()
           break
@@ -284,16 +348,14 @@ export default Plugin.define({
           finish()
           break
         case "error":
-          finish()
-          toast(describe(event.code, event.message), "error")
+          fail(describe(event.code, event.message))
           break
       }
     }
 
     const server = new DictationServer(options.binary, onEvent, (reason) => {
       if (phase() === "idle") return
-      finish()
-      toast(`media-dictate stopped (${reason}); nothing was inserted`, "error")
+      fail(`media-dictate stopped (${reason})`, "; nothing was inserted")
     })
 
     const start = async (by: Trigger) => {
@@ -342,6 +404,7 @@ export default Plugin.define({
     const cancel = (why = "Dictation cancelled") => {
       if (phase() === "idle") return
       const id = current
+      wordsThere()?.remove()
       finish()
       if (id !== undefined) server.send({ type: "cancel", id })
       toast(why)
@@ -745,6 +808,7 @@ export default Plugin.define({
 
     return () => {
       clearTimeout(warmUpLater)
+      wordsThere()?.keep()
       finish()
       context.renderer.keyInput.off("keypress", onOtherKey)
       server.dispose()

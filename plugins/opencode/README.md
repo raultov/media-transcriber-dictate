@@ -1,8 +1,8 @@
 # OpenCode plugin for media-dictate
 
 Dictate into the OpenCode prompt. The audio is transcribed on this machine by
-`media-dictate`; the text lands in the draft and nothing is sent until you
-press Enter.
+`media-dictate`; the words appear in the draft as you say them, and nothing is
+sent until you press Enter.
 
 Checked on OpenCode 2.6.7 on Ubuntu 26.04, and by hand on a MacBook Air M1 and
 on Windows.
@@ -86,8 +86,8 @@ terminal-only plugin also stays active against a remote server. If
 ## Use
 
 **Hold Space**, wait for `● REC` in the prompt footer, speak, and release it.
-The text goes in at the cursor, and nothing is sent until you press Enter. A
-short press still types a space.
+The text goes in at the cursor, [while you speak](#the-words-while-you-speak),
+and nothing is sent until you press Enter. A short press still types a space.
 
 | Key | Action |
 |---|---|
@@ -118,24 +118,29 @@ mode.
 
 ### The words while you speak
 
-After a few seconds the last words you said take the place of the hints in the
-footer:
+The words appear in the prompt as you say them, dimmed, with the cursor ahead
+of them in red. They are a quick look: some change as more is heard, and the one
+you are saying waits until it is whole. When you stop, the whole recording is
+transcribed again, and that text takes their place. In recordings of 3 to 38 s
+in Spanish, English and Russian, 4 % of the words shown were not in it with
+`small`, and 10 % with `base`.
 
-```text
-● 0:07  …completar un fondo de asistencia en favor de los países
-```
+- **Esc** takes them out, and leaves the draft as it was. **Ctrl+-**, which
+  undoes in OpenCode, takes a whole dictation out afterwards.
+- **You can go on editing** the rest of the draft meanwhile. If you change the
+  words themselves, they stay as you left them.
+- **If `media-dictate` fails** while you speak, those you see stay.
 
-They are a quick look, with more mistakes than the text you will get: when you
-stop, the whole recording is transcribed again and only that goes into the
-prompt. Without a [GPU](#the-gpu) they cost one or two CPU cores while you
-speak, and turn themselves off on a machine too slow for them. To never see
-them, put this in `~/.config/media-transcriber-dictate/config.toml`:
+Without a [GPU](#the-gpu) they cost one or two CPU cores while you speak, and
+turn themselves off on a machine too slow for them. To never see them, put this
+in `~/.config/media-transcriber-dictate/config.toml`:
 
 ```toml
 preview = false
 ```
 
-They need `media-dictate` 0.3.0.
+They need `media-dictate` 0.6.0. Versions 0.3.0 to 0.5.0 only send the last
+ones, which show in the footer.
 
 ### The model
 
