@@ -250,6 +250,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | 2026-12-27 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.5.0, packed npm tarball, with `media-dictate` 0.3.0: 55 of 55 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 | 2026-12-27 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.6.0, packed npm tarball, with `media-dictate` 0.4.0 on an RTX 4060 Ti: 58 of 58 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 | 2026-12-28 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.7.0, packed npm tarball, with `media-dictate` 0.5.0 on an RTX 4060 Ti: 63 of 63 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
+| 2026-12-28 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.8.0, packed npm tarball, with `media-dictate` 0.6.0 on an RTX 4060 Ti: 68 of 68 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 
 Holding and tapping Space was also checked in two real terminals on a
 virtual X screen, with the X server's own key repeat (500 ms, then every

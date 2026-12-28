@@ -37,7 +37,7 @@ By hand:
 
 The plugin looks for `media-dictate` on PATH, then in `~/.cargo/bin` and
 Homebrew's directories. Pin a version with
-`@raultov/opencode-media-dictate@0.7.0`.
+`@raultov/opencode-media-dictate@0.8.0`.
 
 ### Update
 
@@ -122,8 +122,8 @@ The words appear in the prompt as you say them, dimmed, with the cursor ahead
 of them in red. They are a quick look: some change as more is heard, and the one
 you are saying waits until it is whole. When you stop, the whole recording is
 transcribed again, and that text takes their place. In recordings of 3 to 38 s
-in Spanish, English and Russian, 4 % of the words shown were not in it with
-`small`, and 10 % with `base`.
+in Spanish, English and Russian, 10 % of the words shown were not in it with
+`base`, and 4 to 6 % with `small`.
 
 - **Esc** takes them out, and leaves the draft as it was. **Ctrl+-**, which
   undoes in OpenCode, takes a whole dictation out afterwards.
