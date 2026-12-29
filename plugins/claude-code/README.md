@@ -11,9 +11,6 @@ with an API key, Amazon Bedrock, Google Cloud or Microsoft Foundry.
 Checked on Claude Code 2.1.352 and 2.1.358 on Ubuntu 26.04. Not tried yet on
 macOS or Windows.
 
-> **Not published yet.** Until it is, clone this repository and start Claude Code
-> with `claude --plugin-dir media-transcriber-dictate/plugins/claude-code`.
-
 ## Install
 
 ```bash
