@@ -5,6 +5,13 @@ here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/
 and the plugin uses [Semantic Versioning](https://semver.org/), apart from the
 `media-dictate` binary it runs.
 
+## [Unreleased]
+
+### Fixed
+
+- Claude Code no longer warns, when the plugin is installed, that
+  `/media-dictate:setup` can run `claude --version` without asking: now it asks.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added

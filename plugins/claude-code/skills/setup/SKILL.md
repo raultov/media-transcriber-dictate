@@ -7,7 +7,6 @@ allowed-tools:
   - Bash(media-dictate doctor)
   - Bash(media-dictate models list)
   - Bash(media-dictate languages)
-  - Bash(claude --version)
 ---
 
 # Set up dictation
