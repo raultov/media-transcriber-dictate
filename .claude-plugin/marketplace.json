@@ -1,0 +1,23 @@
+{
+  "name": "raultov",
+  "description": "Local dictation for Claude Code, transcribed on your own machine",
+  "owner": { "name": "Raul Tovar", "url": "https://github.com/raultov" },
+  "plugins": [
+    {
+      "name": "media-dictate",
+      "displayName": "Media Dictate",
+      "description": "Hold Space to dictate into the prompt, transcribed on this machine by media-dictate; nothing is sent until you press Enter",
+      "author": { "name": "Raul Tovar", "url": "https://github.com/raultov" },
+      "homepage": "https://github.com/raultov/media-transcriber-dictate/tree/main/plugins/claude-code#readme",
+      "license": "MIT",
+      "keywords": ["dictation", "speech-to-text", "whisper", "voice", "local"],
+      "category": "productivity",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/raultov/media-transcriber-dictate.git",
+        "path": "plugins/claude-code",
+        "ref": "claude-code-v0.1.0"
+      }
+    }
+  ]
+}

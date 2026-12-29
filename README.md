@@ -7,9 +7,9 @@ The audio never leaves the computer: it is decoded locally with
 the same Whisper engine as
 [media-transcriber-mcp](https://github.com/raultov/media-transcriber-mcp).
 
-> **Status: early.** Checked on Ubuntu 26.04 with OpenCode 2.6.7, and by hand
-> on a MacBook Air M1, and on Windows and Ubuntu with a Ryzen 7. OpenCode comes
-> first; Claude Code follows with the same binary.
+> **Status: early.** Checked on Ubuntu 26.04 with OpenCode 2.7.0 and Claude Code
+> 2.1.358. With OpenCode, also by hand on a MacBook Air M1, and on Windows and
+> Ubuntu with a Ryzen 7.
 
 ## Why
 
@@ -20,14 +20,16 @@ works with any of them, offline.
 
 ## Install
 
-Two pieces: `media-dictate`, the binary that records and transcribes, and
-the OpenCode plugin that drives it. Every method below installs the same
-pre-compiled binary, published on each
+Two pieces: `media-dictate`, the binary that records and transcribes, and the
+plugin for [OpenCode](#opencode-in-one-command) or
+[Claude Code](#claude-code-in-one-command) that drives it. Every method below
+installs the same pre-compiled binary, published on each
 [GitHub Release](https://github.com/raultov/media-transcriber-dictate/releases);
 a Rust toolchain is only needed for the Cargo and source routes. The npm
 package of the binary is a small wrapper whose `postinstall` fetches it for
-your platform from GitHub Releases. The plugin is a separate npm package,
-TypeScript only.
+your platform from GitHub Releases. The plugins are TypeScript only: the
+OpenCode one is another npm package, and Claude Code installs its own from this
+repository.
 
 > ⚠️ **Always use the scoped npm names** `@raultov/media-transcriber-dictate`
 > and `@raultov/opencode-media-dictate`: scoped names cannot be squatted by a
@@ -47,6 +49,20 @@ languages you dictate in, and adds the
 plugin to OpenCode with `opencode plugin add`. It shows and asks before each
 step; `--yes` skips the questions, and `npx @raultov/opencode-media-dictate
 remove` takes the plugin out again. Then hold Space in OpenCode to dictate.
+
+### Claude Code in one command
+
+```bash
+claude plugin install media-dictate --marketplace raultov/media-transcriber-dictate
+```
+
+Then type `/media-dictate:setup` in Claude Code. It installs `media-dictate` if
+it is missing, downloads the `base` Whisper model if no model is installed, and
+asks which languages you dictate in. It shows and asks before each step. Then
+hold Space to dictate. If you have Claude Code's own voice mode on, turn it off
+with `/voice off`: it uses Space too.
+
+### Your languages
 
 **If you dictate in more than one language, or in one that is not your mother
 tongue, [name them](#languages)**, whichever way you install it. Otherwise 1 in
@@ -68,8 +84,9 @@ Install media-dictate, local dictation for terminal coding agents, on this machi
    Verify with: media-dictate --version (add the install directory to PATH if it is not found).
 2. Run media-dictate doctor. If it says the model is missing, run: media-dictate models download base
 3. If OpenCode is installed, run: opencode plugin add @raultov/opencode-media-dictate
+   If Claude Code 2.1.352 or later is installed, run: claude plugin install media-dictate --marketplace raultov/media-transcriber-dictate
 4. Ask me which languages I dictate in and which one is my mother tongue, and run media-dictate languages with their codes, my mother tongue first, such as: media-dictate languages es en ru
-5. Report what you installed, and tell me to hold Space in OpenCode to dictate.
+5. Report what you installed, and tell me to open OpenCode or Claude Code again and hold Space to dictate.
 ```
 
 ### macOS
@@ -163,8 +180,8 @@ cargo install media-transcriber-dictate --locked
 [Releases](https://github.com/raultov/media-transcriber-dictate/releases)
 page.
 
-For the OpenCode plugin, use the PowerShell installer or Cargo: it starts the
-`.exe` without a shell, and npm only leaves a `.cmd` on your PATH.
+For the plugins, use the PowerShell installer or Cargo: they start the `.exe`
+without a shell, and npm only leaves a `.cmd` on your PATH.
 
 ### From source
 
@@ -188,10 +205,11 @@ media-dictate record                  # speak; Enter stops, Esc cancels
 brew update && brew upgrade media-transcriber-dictate            # Homebrew
 npm install -g @raultov/media-transcriber-dictate@latest         # npm
 opencode plugin update @raultov/opencode-media-dictate           # the OpenCode plugin
+claude plugin update media-dictate@raultov                       # the Claude Code plugin
 ```
 
 With the shell or PowerShell installer, or Cargo, run the install command
-again. The plugin's README says
+again. The OpenCode plugin's README says
 [what to do](plugins/opencode/README.md#update) if OpenCode answers that the
 plugin is not configured.
 
@@ -238,7 +256,7 @@ media-dictate languages any          # back to any language
 ```
 
 It counts from the next dictation on, in every program. In OpenCode,
-`/voice languages` does the same.
+`/voice languages` does the same, and in Claude Code, `/dictate languages`.
 
 Your mother tongue goes first because your accent sounds like it. Whisper may
 take another language for it, above all in the first dictation after a change,
@@ -268,7 +286,7 @@ it creates if there is none:
 language = "es,en,ru"
 ```
 
-`serve`, which the OpenCode plugin uses, also leans towards the language of the
+`serve`, which the plugins use, also leans towards the language of the
 last dictation that left no doubt. Each recording is written in one language:
 change it between recordings, not in the middle of one. English terms in a
 Spanish sentence are fine.
@@ -286,8 +304,9 @@ media-dictate models list --verify     # also checks every SHA-256
 media-dictate models download small    # base, small, medium, large-v3-turbo-q5_0, vad
 ```
 
-`base` is the default. In OpenCode, `/voice model` changes it; elsewhere, the
-`model` [setting](#settings) does. What to expect of each:
+`base` is the default. In OpenCode, `/voice model` changes it, and in Claude
+Code, `/dictate model`; elsewhere, the `model` [setting](#settings) does. What to
+expect of each:
 
 | Model | Wait after you stop | Wrong words in Spanish | in English | in Russian |
 |---|---|---|---|---|
@@ -330,8 +349,8 @@ CPU. The wait after you stop, with the same six recordings:
 
 A GPU can also be slower, such as a small one that draws the desktop at the same
 time, and some drivers fail. So each model is tried on it once, in a process
-of its own, before any dictation uses it. `models download` does it, and so does
-the OpenCode plugin. By hand:
+of its own, before any dictation uses it. `models download` does it, and so do
+the plugins. By hand:
 
 ```bash
 media-dictate warm-up                  # with the model in the settings
@@ -376,7 +395,7 @@ max_seconds = 120
 prompt = "Kafka, PostgreSQL, Kubernetes"   # vocabulary hint
 vad = true
 gpu = true
-preview = true                 # the words while you speak, in OpenCode
+preview = true                 # the words while you speak, in OpenCode and Claude Code
 ```
 
 An unknown setting or a bad value is an error that names the file.
@@ -441,6 +460,20 @@ the model loaded between dictations and speaks the JSON-lines protocol in
 [`docs/opencode-compatibility.md`](docs/opencode-compatibility.md) explains
 the mechanism, the checked OpenCode versions and the known limitations.
 
+## Claude Code
+
+```bash
+claude plugin install media-dictate --marketplace raultov/media-transcriber-dictate
+```
+
+The plugin ([`plugins/claude-code`](plugins/claude-code)) does the same in Claude
+Code's prompt, with any way of signing in: hold Space, speak once the line under
+the prompt shows `● REC`, and release it. `/dictate` starts without the key, and
+`/dictate tap`, `off`, `model` and `languages` change how it works. It needs
+Claude Code 2.1.352 or later.
+[`docs/claude-code-compatibility.md`](docs/claude-code-compatibility.md)
+explains the mechanism, the checked versions and the known limitations.
+
 ## Development
 
 The quality gates are `make check`: formatting, clippy with `-D warnings`,
@@ -461,7 +494,7 @@ workspace next to media-transcriber-core; see `AGENTS.md`.
 
 ## Releasing
 
-The binary and the plugin are released apart:
+The binary and the plugins are released apart:
 
 - **`vX.Y.Z`** runs `release.yml`. It checks the tag against `Cargo.toml` and
   a dated `CHANGELOG.md` section (`preflight`), runs `make check` (`gates`),
@@ -475,6 +508,10 @@ The binary and the plugin are released apart:
 - **`opencode-vX.Y.Z`** runs `release-opencode.yml`: it checks the tag against
   `plugins/opencode/package.json` and its `CHANGELOG.md`, typechecks, tests
   and publishes `@raultov/opencode-media-dictate` to npm with provenance.
+- **`claude-code-vX.Y.Z`** runs `release-claude-code.yml`: it checks the tag
+  against `plugins/claude-code/.claude-plugin/plugin.json` and its
+  `CHANGELOG.md`, and tests. Users get that version once
+  `.claude-plugin/marketplace.json` names the tag on `main`.
 
 ## License
 

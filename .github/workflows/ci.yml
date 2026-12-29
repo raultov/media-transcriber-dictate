@@ -94,6 +94,8 @@ jobs:
           claude --version
       - name: Manifest, hooks and skill
         run: claude plugin validate --strict plugins/claude-code
+      - name: Marketplace
+        run: claude plugin validate --strict .
       - name: Tests
         run: claude plugin test
         working-directory: plugins/claude-code
