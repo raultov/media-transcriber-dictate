@@ -1,0 +1,55 @@
+# Checks the Claude Code plugin on a `claude-code-vX.Y.Z` tag and writes its
+# GitHub release. The plugin is versioned apart from the media-dictate binary,
+# which release.yml publishes on `vX.Y.Z` tags.
+#
+# This publishes nothing by itself: Claude Code installs the plugin from the tag
+# that .claude-plugin/marketplace.json names on `main`, which is changed after it.
+name: Release the Claude Code plugin
+
+on:
+  push:
+    tags:
+      - 'claude-code-v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: write # the GitHub release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugins/claude-code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Tag, version and CHANGELOG section
+        run: |
+          version="${GITHUB_REF_NAME#claude-code-v}"
+          manifest=$(node -p 'require("./.claude-plugin/plugin.json").version')
+          if [ "$version" != "$manifest" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match plugin.json ($manifest)" >&2
+            exit 1
+          fi
+          awk -v heading="## [$version]" '
+            index($0, heading) == 1 { found = 1; if ($0 ~ /unreleased/) exit 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md still marks $version as unreleased" >&2; exit 1; }
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md has no section for $version" >&2; exit 1; }
+      - name: The oldest Claude Code that the plugin takes
+        run: |
+          oldest=$(node -p 'require("./.claude-plugin/plugin.json").engines["claude-code"].replace(">=", "")')
+          npm install -g "@anthropic-ai/claude-code@$oldest"
+      - name: Manifest, hooks and skill
+        run: claude plugin validate --strict .
+      - name: Tests
+        run: claude plugin test
+      # Never the latest release: releases/latest/download serves the binary's
+      # installers, which only the binary's releases hold.
+      - name: GitHub release
+        run: gh release create "$GITHUB_REF_NAME" --latest=false --title "media-dictate for Claude Code ${GITHUB_REF_NAME#claude-code-v}" --notes-file "$RUNNER_TEMP/notes.md"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -75,3 +75,34 @@ jobs:
               process.exit(1)
             }
           ' "$RUNNER_TEMP/pack.json"
+
+  claude-code-plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      # Each plugin is installed on its own, and cannot use the files of the other.
+      - name: The code that both plugins share
+        run: diff -r plugins/opencode/src/shared plugins/claude-code/hooks/shared
+      - name: The oldest Claude Code that the plugin takes
+        run: |
+          oldest=$(node -p 'require("./plugins/claude-code/.claude-plugin/plugin.json").engines["claude-code"].replace(">=", "")')
+          npm install -g "@anthropic-ai/claude-code@$oldest"
+          claude --version
+      - name: Manifest, hooks and skill
+        run: claude plugin validate --strict plugins/claude-code
+      - name: Tests
+        run: claude plugin test
+        working-directory: plugins/claude-code
+      # Those that tell whether it works at all; the rest take 10 minutes more.
+      - name: In an isolated Claude Code, with a fake media-dictate and a fake model
+        run: |
+          sudo apt-get update && sudo apt-get install -y tmux
+          python3 plugins/checks/check_claude.py --only command hold-space key-hold space-types undo ctrl-c \
+            live-words live-words-typing under-dialog model-question not-installed
+      # With the types that Claude Code has just written there.
+      - name: Typecheck
+        run: npx --yes -p typescript@7.1.2 tsc -p plugins/claude-code
