@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [Unreleased]
+
+### Fixed
+
+- If OpenCode was busy for a quarter of a second or more while Space was held,
+  the spaces that the key went on sending ended up in the prompt.
+
 ## [0.8.0] - 2026-12-28
 
 ### Added

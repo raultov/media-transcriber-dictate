@@ -68,11 +68,16 @@ export class DictationKey {
     return this.count - 1
   }
 
-  press(now: number): Press {
+  /**
+   * The key was pressed, by a finger or by the key repeat. While a hold that
+   * was taken `isWatched`, whatever comes is a repeat, however late: the
+   * client was busy, and its release has not been seen yet.
+   */
+  press(now: number, isWatched = false): Press {
     const gap = now - this.last
     const taken = this.grace !== undefined
     this.last = now
-    if (this.grace !== undefined && gap <= this.grace) {
+    if (this.grace !== undefined && (isWatched || gap <= this.grace)) {
       this.grace = RELEASE_MS
       return "repeat"
     }

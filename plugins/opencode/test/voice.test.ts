@@ -74,6 +74,17 @@ describe("DictationKey", () => {
     assert.equal(key.typed, 3)
   })
 
+  test("while the client waits for the release, a repeat may come as late as it likes", () => {
+    const key = new DictationKey()
+    presses(key, held(0, 3))
+    key.takeHold()
+    // Busy for almost a second, and then all that waited at once.
+    for (const now of [1_500, 1_500, 1_530]) assert.equal(key.press(now, true), "repeat")
+    assert.equal(key.press(1_560), "repeat")
+    // Seen released, and pressed again.
+    assert.equal(key.press(2_400), "space")
+  })
+
   test("a hold that is not taken goes on typing, and counts it", () => {
     const key = new DictationKey()
     const seen = presses(key, held(0, 20))

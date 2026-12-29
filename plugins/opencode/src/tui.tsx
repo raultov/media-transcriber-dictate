@@ -433,7 +433,7 @@ export default Plugin.define({
 
     /** One press of the key, wherever it was. Returns whether it was for the dictation. */
     const onKey = (): boolean => {
-      const press = talk.press(performance.now())
+      const press = talk.press(performance.now(), releaseCheck !== undefined)
       // The key that dictates, or has just dictated, is still down. Whatever
       // has the focus by now, a permission request included, must not get it.
       if (press === "repeat") return true
