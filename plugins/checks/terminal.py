@@ -313,6 +313,7 @@ def run_checks(checks: dict, args: argparse.Namespace, launch) -> int:
     failures = 0
     # Without a session, the tmux server would end after each check.
     tmux("new-session", "-d", "-s", "keeper", "sleep infinity")
+    socket = Path(tmux("display-message", "-p", "-t", "keeper", "#{socket_path}").strip())
     try:
         for name, (check, setup) in checks.items():
             if args.only and name not in args.only:
@@ -323,6 +324,7 @@ def run_checks(checks: dict, args: argparse.Namespace, launch) -> int:
             failures += not run_check(name, check, setup, args, root, launch)
     finally:
         subprocess.run([*TMUX, "kill-server"], capture_output=True)
+        socket.unlink(missing_ok=True)  # which tmux leaves behind
         if args.keep:
             print(f"kept {root}")
         else:
