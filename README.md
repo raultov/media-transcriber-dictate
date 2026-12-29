@@ -62,6 +62,10 @@ asks which languages you dictate in. It shows and asks before each step. Then
 hold Space to dictate. If you have Claude Code's own voice mode on, turn it off
 with `/voice off`: it uses Space too.
 
+When it installs the plugin, Claude Code warns that a hook may approve or rewrite
+every tool call. It says so of every plugin with code of its own, without looking
+at the code; [this one has no such hook](plugins/claude-code/README.md#what-it-can-do-on-your-machine).
+
 ### Your languages
 
 **If you dictate in more than one language, or in one that is not your mother

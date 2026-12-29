@@ -17,8 +17,12 @@ macOS or Windows.
 claude plugin install media-dictate --marketplace raultov/media-transcriber-dictate
 ```
 
-It says that some options are not set yet: there is no need to. Then open Claude
-Code and type:
+It says that some options are not set yet: there is no need to. It also warns
+that a hook, which it could not check, may approve or rewrite every tool call. It
+says so of every plugin with code of its own, whatever the code does.
+[This one has no such hook](#what-it-can-do-on-your-machine).
+
+Then open Claude Code and type:
 
 ```
 /media-dictate:setup
@@ -204,13 +208,22 @@ A Claude Code plugin with code of its own is a
 [mod](https://code.claude.com/docs/en/plugins/mods/overview), and runs with your
 permissions. This one hears the keys and the edits in the prompt, writes the
 dictation in it, and runs `media-dictate`, with no shell. It does not read your
-conversation or Claude's answers, sends nothing anywhere, and never sends a
-prompt. `media-dictate` uses the network only to download a model you ask for,
-from Hugging Face.
+conversation or Claude's answers, does not see, approve or change what Claude
+runs, sends nothing anywhere, and never sends a prompt. `media-dictate` uses the
+network only to download a model you ask for, from Hugging Face.
 
-`claude plugin validate plugins/claude-code`, in a clone of this repository,
-lists all it hooks and calls. If your organization only allows its own mods, the
-plugin installs but there is no dictation.
+To check it, have Claude Code list all that the installed plugin hooks and calls,
+with the version that `claude plugin list` shows:
+
+```bash
+claude plugin validate ~/.claude/plugins/cache/raultov/media-dictate/0.1.0
+```
+
+A plugin that saw or approved what Claude runs would have `tool.call` or
+`tool.check` among its `hooks:`.
+
+If your organization only allows its own mods, the plugin installs but there is no
+dictation.
 
 How the text gets into the draft, the checked scenarios and the known
 limitations are in
