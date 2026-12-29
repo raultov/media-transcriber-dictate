@@ -1,16 +1,8 @@
 import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { describe, test } from "node:test"
-import {
-  downloadModel,
-  findModel,
-  listModels,
-  parseModels,
-  showsLiveWords,
-  sizeLabel,
-  traits,
-  warmUp,
-} from "../src/models.ts"
+import { downloadModel, listModels, warmUp } from "../src/models.ts"
+import { findModel, parseModels, showsLiveWords, sizeLabel, traits } from "../src/shared/models.ts"
 import { withBinary } from "./binary.ts"
 
 const row = (name: string, state: string, kind = "whisper", gpu: boolean | null = null) => ({

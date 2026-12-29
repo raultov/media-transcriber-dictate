@@ -1,12 +1,9 @@
 /** Asks `media-dictate` for what it answers at once. */
 import { execFile } from "node:child_process"
+import { lastLine } from "./shared/text.ts"
 
 /** How long it may take. */
 const TIMEOUT_MS = 10_000
-
-/** What `media-dictate` says went wrong: the last line it wrote. */
-export const lastLine = (stderr: string): string | undefined =>
-  stderr.trim().split("\n").pop()?.replace(/^error: /, "") || undefined
 
 /**
  * What `media-dictate` writes when it is run with `args`. A failure has its

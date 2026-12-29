@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { languages, namesOf, parseLanguages, separate } from "../src/languages.ts"
+import { languages } from "../src/languages.ts"
+import { namesOf, parseLanguages, separate } from "../src/shared/languages.ts"
 import { withBinary } from "./binary.ts"
 
 const KNOWN = [

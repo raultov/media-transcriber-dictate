@@ -11,13 +11,13 @@ export type Request =
   | {
       readonly type: "start"
       readonly id: string
-      readonly language?: string
-      readonly model?: string
-      readonly device?: string
+      readonly language?: string | undefined
+      readonly model?: string | undefined
+      readonly device?: string | undefined
       /** Send the words while they are said. Servers before 0.3.0 ignore it. */
       readonly preview?: boolean
       /** The last one that left no doubt, for a server that has just started. */
-      readonly previous_language?: string
+      readonly previous_language?: string | undefined
     }
   | { readonly type: "stop"; readonly id: string }
   | { readonly type: "cancel"; readonly id: string }
@@ -45,27 +45,22 @@ export type ServerEvent =
 
 /**
  * Splits what the server writes into lines: several or part of one per
- * chunk, `\n` or `\r\n`, and UTF-8 characters split between chunks.
+ * chunk, `\n` or `\r\n`.
  */
 export class LineReader {
-  private readonly decoder = new TextDecoder("utf-8")
   private rest = ""
 
-  push(chunk: Uint8Array): string[] {
-    return this.split(this.rest + this.decoder.decode(chunk, { stream: true }))
+  push(chunk: string): string[] {
+    const lines = (this.rest + chunk).split("\n")
+    this.rest = lines.pop() ?? ""
+    return lines.map((line) => line.replace(/\r$/, "")).filter((line) => line.trim() !== "")
   }
 
   /** What is left once the stream ends. */
   end(): string[] {
-    const last = this.rest + this.decoder.decode()
+    const last = this.rest
     this.rest = ""
     return last.trim() === "" ? [] : [last.replace(/\r$/, "")]
-  }
-
-  private split(text: string): string[] {
-    const lines = text.split("\n")
-    this.rest = lines.pop() ?? ""
-    return lines.map((line) => line.replace(/\r$/, "")).filter((line) => line.trim() !== "")
   }
 }
 

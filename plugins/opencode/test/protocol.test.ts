@@ -1,32 +1,23 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { LineReader, parseEvent } from "../src/protocol.ts"
-
-const bytes = (text: string) => new TextEncoder().encode(text)
+import { LineReader, parseEvent } from "../src/shared/protocol.ts"
 
 describe("LineReader", () => {
   test("splits several lines in one chunk, and one line over several", () => {
     const reader = new LineReader()
-    assert.deepEqual(reader.push(bytes('{"a":1}\n{"b":2}\n{"c"')), ['{"a":1}', '{"b":2}'])
-    assert.deepEqual(reader.push(bytes(":3}")), [])
-    assert.deepEqual(reader.push(bytes("\n")), ['{"c":3}'])
+    assert.deepEqual(reader.push('{"a":1}\n{"b":2}\n{"c"'), ['{"a":1}', '{"b":2}'])
+    assert.deepEqual(reader.push(":3}"), [])
+    assert.deepEqual(reader.push("\n"), ['{"c":3}'])
   })
 
   test("drops CR and blank lines", () => {
     const reader = new LineReader()
-    assert.deepEqual(reader.push(bytes("uno\r\n\r\n  \ndos\n")), ["uno", "dos"])
-  })
-
-  test("joins a UTF-8 character split between chunks", () => {
-    const reader = new LineReader()
-    const all = bytes("ñandú 🎤\n")
-    const lines = [...all].flatMap((_, i) => reader.push(all.slice(i, i + 1)))
-    assert.deepEqual(lines, ["ñandú 🎤"])
+    assert.deepEqual(reader.push("uno\r\n\r\n  \ndos\n"), ["uno", "dos"])
   })
 
   test("returns what is left at the end", () => {
     const reader = new LineReader()
-    assert.deepEqual(reader.push(bytes("sin salto")), [])
+    assert.deepEqual(reader.push("sin salto"), [])
     assert.deepEqual(reader.end(), ["sin salto"])
     assert.deepEqual(reader.end(), [])
   })

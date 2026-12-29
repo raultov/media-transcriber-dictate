@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { DictationKey, type Press, dictationKey, isVoiceMode, keyName } from "../src/voice.ts"
+import { DictationKey, type Press, isVoiceMode } from "../src/shared/key.ts"
+import { dictationKey, keyName } from "../src/voice.ts"
 
 /** What each Space is, for the times they arrive at. */
 const presses = (key: DictationKey, times: readonly number[]): Press[] => times.map((now) => key.press(now))
@@ -105,7 +106,7 @@ describe("DictationKey", () => {
 
 describe("a key that types nothing", () => {
   test("dictates from its first press until it is released", () => {
-    const key = new DictationKey("f8")
+    const key = new DictationKey(true)
     const times = held(0, 20)
     assert.equal(key.press(0), "hold")
     assert.equal(key.typed, 0)
@@ -120,7 +121,7 @@ describe("a key that types nothing", () => {
   })
 
   test("the longest first delay of Windows is still the same press", () => {
-    const key = new DictationKey("f8")
+    const key = new DictationKey(true)
     key.press(0)
     key.takeHold()
     assert.equal(key.released(1_050), false)
@@ -128,7 +129,7 @@ describe("a key that types nothing", () => {
   })
 
   test("a short press ends on its own", () => {
-    const key = new DictationKey("f8")
+    const key = new DictationKey(true)
     key.press(0)
     key.takeHold()
     assert.equal(key.released(1_100), false)
@@ -136,7 +137,7 @@ describe("a key that types nothing", () => {
   })
 
   test("a tap that lasts does not count as two", () => {
-    const key = new DictationKey("f8")
+    const key = new DictationKey(true)
     key.press(0)
     key.takeTap()
     assert.ok(presses(key, held(0, 10).slice(1)).every((p) => p === "repeat"))
@@ -144,7 +145,7 @@ describe("a key that types nothing", () => {
   })
 
   test("other keys do not release it", () => {
-    const key = new DictationKey("f8")
+    const key = new DictationKey(true)
     key.press(0)
     key.takeHold()
     key.interrupt()

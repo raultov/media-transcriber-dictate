@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { type LiveEditor, LiveText, eraseSpaces, insertDictation, spaced } from "../src/draft.ts"
+import { type LiveEditor, LiveText, eraseSpaces, insertDictation } from "../src/draft.ts"
+import { spaced } from "../src/shared/text.ts"
 
 /** Marks and offsets are kept as indices of the text, and given in cells. */
 interface State {

@@ -4,6 +4,7 @@
  * the cursor, collapsed pastes and attachments stay as they are, and nothing
  * is sent.
  */
+import { spaced } from "./shared/text.ts"
 
 /** What is needed of the prompt's editor, OpenTUI's `TextareaRenderable`. */
 export interface Editor {
@@ -40,18 +41,6 @@ export interface LiveEditor extends Editor {
 
 /** Where the cursor is, as an index in `plainText`. */
 const cursor = (editor: Editor): number => editor.editBuffer.cellOffsetToStringIndex(editor.cursorOffset)
-
-/**
- * `text` with the spaces that keep it apart from the draft around the cursor:
- * none next to a blank, after an opening bracket or before punctuation.
- */
-export function spaced(before: string, text: string, after: string): string {
-  const said = text.trim()
-  if (said === "") return ""
-  const lead = before === "" || /[\s([{«¿¡]$/.test(before) ? "" : " "
-  const trail = after === "" || /^[\s)\]}».,;:!?…]/.test(after) ? "" : " "
-  return lead + said + trail
-}
 
 /** Inserts what was dictated at the cursor. */
 export function insertDictation(editor: Editor, text: string): void {

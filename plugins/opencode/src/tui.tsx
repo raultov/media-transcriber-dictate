@@ -19,11 +19,15 @@ import { Show, createEffect, createSignal } from "solid-js"
 import { findBinary } from "./binary.js"
 import { type LiveEditor, LiveText, eraseSpaces, insertDictation } from "./draft"
 import { PLUGIN_ID } from "./id"
-import { type Languages, languages, namesOf, separate } from "./languages"
+import { languages } from "./languages"
 import { lastWords } from "./live"
-import { type Model, downloadModel, findModel, listModels, showsLiveWords, sizeLabel, traits, warmUp } from "./models"
+import { downloadModel, listModels, warmUp } from "./models"
 import { type DictationEvent, DictationServer } from "./server"
-import { DictationKey, type VoiceMode, dictationKey, isVoiceMode, keyName } from "./voice"
+import { DictationKey, type VoiceMode, isVoiceMode } from "./shared/key"
+import { type Languages, namesOf, separate } from "./shared/languages"
+import { type Model, findModel, showsLiveWords, sizeLabel, traits } from "./shared/models"
+import { clock, describe, languageName } from "./shared/text"
+import { dictationKey, keyName } from "./voice"
 
 type Phase = "idle" | "starting" | "recording" | "transcribing"
 type PromptMode = "normal" | "shell"
@@ -89,21 +93,6 @@ function readOptions(raw: Readonly<Record<string, unknown>>): Options {
   }
 }
 
-/** What a server error means to the user. */
-function describe(code: string, message: string): string {
-  switch (code) {
-    case "DEVICE_BUSY":
-      return "Another program is using the microphone"
-    case "DEVICE_LOST":
-      return "The microphone was lost while recording; nothing was inserted"
-    // Only before 0.6.0, which goes on.
-    case "AUDIO_OVERRUN":
-      return "Some audio was lost while recording; nothing was inserted. Update media-dictate, which no longer gives up"
-    default:
-      return message
-  }
-}
-
 /** Why the server could not start, and what to do about it. */
 function startFailure(binary: string, error: unknown): string {
   if (error instanceof Error && "code" in error && error.code === "ENOENT") {
@@ -112,22 +101,8 @@ function startFailure(binary: string, error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** The language of a dictation as the user reads it: `ru` is «Russian». */
-function languageName(code: string): string {
-  try {
-    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code
-  } catch {
-    return code
-  }
-}
-
 /** Whether words that change can be shown in `editor`, as they can in the prompt. */
 const showsLiveText = (editor: EditBufferRenderable): editor is EditBufferRenderable & LiveEditor => "extmarks" in editor
-
-function clock(ms: number): string {
-  const secs = Math.max(0, Math.floor(ms / 1000))
-  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`
-}
 
 export default Plugin.define({
   id: PLUGIN_ID,
@@ -164,7 +139,7 @@ export default Plugin.define({
     let suggested = false
     const key = dictationKey(options.key) ?? "space"
     const name = keyName(key)
-    const talk = new DictationKey(key)
+    const talk = new DictationKey(key !== "space")
     const modes = voiceModes(name, talk.quiet)
     let popMode: (() => void) | undefined
     let ticker: ReturnType<typeof setInterval> | undefined

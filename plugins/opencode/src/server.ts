@@ -4,7 +4,7 @@
  * for a while, or if it dies, and the next dictation starts it again.
  */
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process"
-import { LineReader, PROTOCOL, type Request, type ServerEvent, parseEvent } from "./protocol"
+import { LineReader, PROTOCOL, type Request, type ServerEvent, parseEvent } from "./shared/protocol"
 
 /** How long the server has to say it is ready. */
 const READY_TIMEOUT_MS = 10_000
@@ -89,7 +89,9 @@ export class DictationServer {
           settle(new Error(`${this.binary} speaks protocol ${String(event.version)}; this plugin needs ${PROTOCOL}`))
         else if (settled && this.child === child) this.onEvent(event)
       }
-      child.stdout.on("data", (chunk: Buffer) => reader.push(chunk).forEach(handle))
+      // A character may come split between two chunks.
+      child.stdout.setEncoding("utf8")
+      child.stdout.on("data", (chunk: string) => reader.push(chunk).forEach(handle))
       child.stdout.on("end", () => reader.end().forEach(handle))
       child.stderr.on("data", (chunk: Buffer) => {
         this.stderr = (this.stderr + chunk.toString("utf8")).slice(-STDERR_TAIL)
