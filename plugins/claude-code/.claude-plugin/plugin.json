@@ -1,0 +1,40 @@
+{
+  "name": "media-dictate",
+  "displayName": "Media Dictate",
+  "version": "0.1.0",
+  "description": "Hold Space to dictate into the prompt, transcribed on this machine by media-dictate; nothing is sent until you press Enter",
+  "author": { "name": "Raul Tovar", "url": "https://github.com/raultov" },
+  "homepage": "https://github.com/raultov/media-transcriber-dictate/tree/main/plugins/claude-code#readme",
+  "repository": "https://github.com/raultov/media-transcriber-dictate",
+  "license": "MIT",
+  "keywords": ["dictation", "speech-to-text", "whisper", "voice", "local"],
+  "engines": { "claude-code": ">=2.1.352" },
+  "network": { "hosts": ["huggingface.co", "*.hf.co"] },
+  "userConfig": {
+    "mode": {
+      "type": "string",
+      "title": "How the dictation key works",
+      "description": "Hold it while you speak, tap it to start and again to stop, or off to dictate with /dictate only",
+      "options": ["hold", "tap", "off"],
+      "default": "hold"
+    },
+    "key": {
+      "type": "string",
+      "title": "Dictation key",
+      "description": "space, or a function key such as f8 or ctrl+f8: as it types nothing, it dictates at once, and one tap starts also with text in the prompt",
+      "default": "space"
+    },
+    "model": {
+      "type": "string",
+      "title": "Dictation model",
+      "description": "The Whisper model, or the one in the settings of media-dictate. /dictate model says what to expect of each",
+      "options": ["from the settings", "base", "small", "medium", "large-v3-turbo-q5_0"],
+      "default": "from the settings"
+    },
+    "binary": {
+      "type": "string",
+      "title": "media-dictate program",
+      "description": "Its full path. Only needed if it is neither on PATH nor where its installers put it"
+    }
+  }
+}

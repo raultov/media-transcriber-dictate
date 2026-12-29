@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to the `media-dictate` plugin for Claude Code are documented
+here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and the plugin uses [Semantic Versioning](https://semver.org/), apart from the
+`media-dictate` binary it runs.
+
+## [0.1.0] - unreleased
+
+### Added
+
+- **Hold Space to dictate** into the Claude Code prompt, transcribed on this
+  machine by `media-dictate`. The words appear in the prompt as you say them,
+  and nothing is sent until you press Enter. It works with any way of signing in.
+- `/dictate` starts without the key, and changes how: `hold`, `tap`, `off`,
+  `model` and `languages`.
+- F8, or another function key, can dictate instead of Space.
+- `/media-dictate:setup` has Claude install `media-dictate`, its model and your
+  languages, or find out why dictation does not work.

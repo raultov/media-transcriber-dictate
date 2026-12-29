@@ -1,0 +1,12 @@
+{
+  // The types are those of the Claude Code that last ran with this directory
+  // as `--plugin-dir`, which writes them here.
+  "extends": "./.claude-plugin/types/tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "noUnusedLocals": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["hooks", "tests"]
+}

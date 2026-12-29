@@ -1,0 +1,4 @@
+{
+  "description": "Dictation into the prompt with media-dictate, a program on this machine",
+  "modules": ["./register.ts"]
+}
