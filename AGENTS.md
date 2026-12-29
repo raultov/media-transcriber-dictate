@@ -53,6 +53,18 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
 or the engine, also `make clippy test FEATURES=vulkan`, and dictate with a
 GPU, and without one (`VK_DRIVER_FILES=/nonexistent` on Linux).
 
+## Plugins
+
+- What both plugins need is in `plugins/opencode/src/shared/`, with a copy in
+  `plugins/claude-code/hooks/shared/` that has to be the same: each one is
+  installed on its own. After a change, copy it. Only erasable TypeScript goes
+  there, as Node and Claude Code run it as it is.
+- In the Claude Code plugin, `$` goes only to functions declared at the top of a
+  file, called by their own name. There is no Node, and a hook has 50 ms.
+- A change to either is not done until `plugins/checks/check_opencode.py` or
+  `check_claude.py` passes. They never use the microphone or the user's own
+  sessions; a new check must not either.
+
 ## Development workspace
 
 This repository builds on its own against `media-transcriber-core` from
@@ -81,3 +93,9 @@ without explicit permission from the human. Work on a branch.
   `CHANGELOG.md` section, run its typecheck, tests and
   `plugins/checks/check_opencode.py --package` on an `npm pack` tarball, then tag
   `opencode-vX.Y.Z`; `release-opencode.yml` publishes it to npm.
+- **Claude Code plugin:** bump `plugins/claude-code/.claude-plugin/plugin.json`
+  and date its `CHANGELOG.md` section, run its tests, typecheck and
+  `plugins/checks/check_claude.py --installed`, with the newest Claude Code and
+  with the oldest in `engines`, then tag `claude-code-vX.Y.Z`. That publishes
+  nothing: once its workflow is green, change the `ref` in
+  `.claude-plugin/marketplace.json` on `main`, which does.
