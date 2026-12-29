@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { DictationKey, type Press, isVoiceMode } from "../src/shared/key.ts"
-import { dictationKey, keyName } from "../src/voice.ts"
+import { DictationKey, type Press, dictationKey, isVoiceMode, keyName } from "../src/shared/key.ts"
 
 /** What each Space is, for the times they arrive at. */
 const presses = (key: DictationKey, times: readonly number[]): Press[] => times.map((now) => key.press(now))

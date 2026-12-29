@@ -79,5 +79,5 @@ without explicit permission from the human. Work on a branch.
   the workspace and reapply those edits. Then `cargo publish` by hand.
 - **OpenCode plugin:** bump `plugins/opencode/package.json` and date its
   `CHANGELOG.md` section, run its typecheck, tests and
-  `scripts/check_opencode.py --package` on an `npm pack` tarball, then tag
+  `plugins/checks/check_opencode.py --package` on an `npm pack` tarball, then tag
   `opencode-vX.Y.Z`; `release-opencode.yml` publishes it to npm.

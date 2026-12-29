@@ -48,7 +48,7 @@ its `languages` command, and the server reads them in every `start`.
 A terminal does not say that a key was released. The kitty keyboard protocol
 can, but OpenCode only asks it to disambiguate keys (`CSI > 5 u`), so a held
 Space is the same everywhere: one space, and after the system's delay the
-same space again every 30 to 90 ms. `src/voice.ts` works from that:
+same space again every 30 to 90 ms. `src/shared/key.ts` works from that:
 
 | What arrives | What it is |
 |---|---|
@@ -56,6 +56,9 @@ same space again every 30 to 90 ms. `src/voice.ts` works from that:
 | No repeat for 250 ms, checked twice in a row | Released: the dictation stops |
 | Spaces slower than that | Typing. Nobody taps a key 8 times a second |
 | Many spaces in the same instant | A paste in a terminal without bracketed paste |
+
+Once a hold dictates, whatever Space comes before its release is seen is one of
+its repeats, however late: a busy OpenCode reads them all at once.
 
 So with the usual 500 ms delay a hold takes a bit over half a second to
 start. A tap has no such wait, and it only starts a dictation on an empty
@@ -148,7 +151,7 @@ from the end.
 
 ## Checked behaviour
 
-`plugins/opencode/scripts/check_opencode.py` drives an isolated OpenCode TUI
+`plugins/checks/check_opencode.py` drives an isolated OpenCode TUI
 through tmux and checks the draft after each scenario. The TUI runs with a
 throwaway configuration, data and state, a private server, and every
 outgoing HTTP(S) request sent to a proxy that does not exist, so a prompt
@@ -156,7 +159,7 @@ submitted by mistake cannot reach a model. A check fails if the private
 database holds any message the check did not send itself, or if a `serve`
 process is left once the TUI is gone.
 
-Most checks give the plugin `scripts/fake_dictate.py` as its binary. It
+Most checks give the plugin `fake_dictate.py`, next to it, as its binary. It
 speaks the protocol with canned answers, «Prueba de dictado» by default, so
 delays, errors and crashes can be staged. It sends `Prueba` while recording, so
 all of them have words that change. The `real-*` checks run the real
@@ -184,6 +187,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `hold-escape-restores` | Esc with Space still held: the draft is as it was, a space typed just before included |
 | `hold-too-short` | Released before the microphone opened: cancelled, «Too short», draft unchanged |
 | `hold-queued` | Held again while the first text is on its way: both texts, in order, one server |
+| `hold-busy` | OpenCode does nothing for 0.8 s, twice, while Space is held: one dictation, and none of the late repeats is typed |
 | `hold-under-dialog` | A dialog opens while Space is held: its input gets no space, and the text goes into the prompt |
 | `hold-elsewhere` | Space held in the palette and in shell mode: only spaces, no server started |
 | `space-types` | Spaces typed, repeated quickly and pasted, with and without bracketed paste: only spaces, no server started |
@@ -251,6 +255,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | 2026-12-27 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.6.0, packed npm tarball, with `media-dictate` 0.4.0 on an RTX 4060 Ti: 58 of 58 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 | 2026-12-28 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.7.0, packed npm tarball, with `media-dictate` 0.5.0 on an RTX 4060 Ti: 63 of 63 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 | 2026-12-28 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.8.0, packed npm tarball, with `media-dictate` 0.6.0 on an RTX 4060 Ti: 68 of 68 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
+| 2026-12-29 | 2.7.0 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.8.0 and the fix for the repeats that come late, with `media-dictate` 0.6.0 on an RTX 4060 Ti: 69 of 69 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 
 Holding and tapping Space was also checked in two real terminals on a
 virtual X screen, with the X server's own key repeat (500 ms, then every

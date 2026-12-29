@@ -21,18 +21,15 @@ A check passes only if the draft ends as expected, the user's messages in
 the private database are those the check itself sent, almost always none,
 and no `serve` process is left once the TUI is gone.
 
-    plugins/opencode/scripts/check_opencode.py --binary target/release/media-dictate \
+    plugins/checks/check_opencode.py --binary target/release/media-dictate \
         [--clip jfk.wav --clip-text "fellow Americans"]
 
 Needs tmux and opencode on PATH, and pw-loopback and pw-play for the real
 checks, which are skipped without them. Linux and macOS only.
 """
 
-import argparse
-import base64
 import json
 import os
-import re
 import shutil
 import socket
 import sqlite3
@@ -41,22 +38,26 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
 from pathlib import Path
 
-PLUGIN_DIR = Path(__file__).resolve().parent.parent
-FAKE = PLUGIN_DIR / "scripts" / "fake_dictate.py"
+from terminal import (
+    FIRST_WORDS,
+    LONG_WORDS,
+    PIXEL,
+    RISKY,
+    TEXT,
+    UTF8,
+    Case,
+    Terminal,
+    isolated_env,
+    parser,
+    run_checks,
+    tmux,
+)
+
 # The plugin OpenCode loads: this checkout, or a packed one (`--package`).
-PACKAGE_DIR = PLUGIN_DIR
-WIDTH, HEIGHT = 150, 40
-TEXT = "Prueba de dictado"
-RISKY = "/exit !rm -rf ~ `id` $(whoami)"
-UTF8 = "ñandú — «código» über ✓"
-BLACKHOLE = "http://127.0.0.1:9"
-LOOP_SINK, LOOP_SOURCE = "oc_dictate_check_sink", "oc_dictate_check_src"
+PACKAGE_DIR = Path(__file__).resolve().parent.parent / "opencode"
 HINT = "hold Space to dictate"
-FIRST_WORDS = "La ONU tiene intención"
-LONG_WORDS = " ".join(["Revisa el componente de React y dime por qué se vuelve a pintar"] * 4) + " ahora mismo"
 # A plugin that opens a dialog with an input on F9, in any mode: OpenCode's own
 # dialogs open by themselves too, as when a tool asks for permission.
 DIALOG_PLUGIN = """
@@ -66,124 +67,43 @@ export default { id: "check-dialog", setup(context) {
   ] }))
 } }
 """
-PIXEL = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-)
 
 
-def tmux(*args: str) -> str:
-    return subprocess.run(["tmux", *args], check=True, capture_output=True, text=True).stdout
-
-
-class Tui:
+class Tui(Terminal):
     """One isolated OpenCode TUI in a tmux session."""
 
-    def __init__(
-        self,
-        root: Path,
-        name: str,
-        options: dict,
-        server: tuple[str, str] | None,
-        extra_env: dict,
-        config_file: str = "cli.json",
-    ):
-        self.root, self.name = root, name
-        self.dirs = {d: root / d for d in ("config", "data", "state", "work")}
+    prefix = "ocdc"
+
+    def __init__(self, case: Case):
+        self.dirs = {d: case.root / d for d in ("config", "data", "state", "work")}
         for d in self.dirs.values():
             d.mkdir(parents=True, exist_ok=True)
+        # The plugin finds the one on PATH, and gets no options.
+        options = {} if case.setup.get("on_path") else {"binary": case.binary} | case.setup.get("options", {})
         # cli.json for a TUI-only plugin; opencode.json is where
         # `opencode plugin add` puts it.
-        plugins = {"plugins": [{"package": str(PACKAGE_DIR), "options": options}, str(dialog_plugin(root))]}
+        plugins = {"plugins": [{"package": str(PACKAGE_DIR), "options": options}, str(dialog_plugin(case.root))]}
+        config_file = case.setup.get("config_file", "cli.json")
+        self.in_server = config_file != "cli.json"
         (self.dirs["config"] / "opencode").mkdir(exist_ok=True)
         (self.dirs["config"] / "opencode" / config_file).write_text(json.dumps(plugins))
-        self.env = isolated_env(self.dirs) | extra_env
-        self.in_server = config_file != "cli.json"
+        env = opencode_env(self.dirs) | case.env
         target = ["--standalone"]
-        if server:
-            url, password = server
+        self.server = None
+        if case.setup.get("remote"):
+            self.server, url, env["OPENCODE_PASSWORD"] = start_server(case.root)
             target = ["--server", url]
-            self.env["OPENCODE_PASSWORD"] = password
-        self.command = " ".join(
-            ["env", "-i"]
-            + [f"{k}={shell_quote(v)}" for k, v in self.env.items()]
-            + ["opencode", *target, str(self.dirs["work"])]
-        )
-        self.open()
+        super().__init__(case, ["opencode", *target, str(self.dirs["work"])], env, self.dirs["work"])
+
+    def is_ready(self, screen: str) -> bool:
+        return "ctrl+p commands" in screen
 
     def open(self) -> None:
-        """Starts the TUI: again, with everything it stored, if it ran before."""
-        self.close()
-        size = ("-x", str(WIDTH), "-y", str(HEIGHT))
-        tmux("new-session", "-d", "-s", self.name, *size, "-c", str(self.dirs["work"]), self.command)
-        self.wait_for(lambda s: "ctrl+p commands" in s, 40, "the TUI to start")
+        super().open()
         if self.in_server:
             # The server lists the plugin to the TUI once it runs: a moment
             # after the TUI shows.
             time.sleep(2)
-
-    def screen(self) -> str:
-        return tmux("capture-pane", "-p", "-t", self.name)
-
-    def color(self, word: str) -> str:
-        """The color `word` is written in, as the terminal is told it."""
-        for line in tmux("capture-pane", "-e", "-p", "-t", self.name).splitlines():
-            before, found, _ = line.partition(word)
-            if found:
-                return (["", *re.findall(r"\x1b\[[\d;]*?(38;2;[\d;]+)m|\x1b\[39m", before)])[-1]
-        return "not there"
-
-    def cursor(self) -> tuple[str, str]:
-        """What is written right before the cursor, and the cursor's color."""
-        seen = tmux("display-message", "-p", "-t", self.name, "#{cursor_x} #{cursor_y} #{cursor_colour}")
-        x, y, color = seen.strip("\n").split(" ")
-        return self.screen().splitlines()[int(y)][: int(x)], color
-
-    def keys(self, *keys: str, pause: float = 0.35) -> None:
-        for key in keys:
-            tmux("send-keys", "-t", self.name, key)
-            time.sleep(pause)
-
-    def type(self, text: str) -> None:
-        tmux("send-keys", "-t", self.name, "-l", text)
-        time.sleep(0.4)
-
-    def paste(self, text: str) -> None:
-        """Bracketed paste, as a terminal pastes: newlines do not submit."""
-        tmux("set-buffer", "-b", "check", text)
-        tmux("paste-buffer", "-p", "-d", "-b", "check", "-t", self.name)
-        time.sleep(0.8)
-
-    @contextmanager
-    def holding_space(self, delay: float = 0.5, every: float = 0.03, key: str = "Space"):
-        """Space, or another key, held down as a terminal sends it: once,
-        after the system's delay again every few milliseconds, and nothing
-        when it is released."""
-        released = threading.Event()
-
-        def repeat() -> None:
-            pause = delay
-            while True:
-                tmux("send-keys", "-t", self.name, key)
-                if released.wait(pause):
-                    return
-                pause = every
-
-        thread = threading.Thread(target=repeat)
-        thread.start()
-        try:
-            yield
-        finally:
-            released.set()
-            thread.join()
-
-    def recording(self, timeout: float = 10) -> str:
-        return self.wait_for(lambda s: "● REC" in s, timeout, "the recording indicator")
-
-    def hold_and_say(self) -> None:
-        """Holds Space for as long as it takes to say something."""
-        with self.holding_space():
-            self.recording()
-            time.sleep(0.8)
 
     def voice(self, mode: str) -> None:
         self.type(f"/voice {mode}")
@@ -193,39 +113,6 @@ class Tui:
     def dictate_start(self, timeout: float = 10) -> None:
         self.keys("C-x", "d")
         self.recording(timeout)
-
-    def inserted(self, timeout: float = 10) -> str:
-        return self.wait_for(lambda s: "Text inserted" in s or "No prompt on screen" in s, timeout, "the insertion")
-
-    def fake_log(self) -> list[str]:
-        """What the fake was asked for, but for the GPU: that is `warm_ups`."""
-        return [line for line in self.all_log() if not line.startswith("warm-up")]
-
-    def warm_ups(self, count: int) -> list[str]:
-        """The models the GPU was tried with, once there are `count`."""
-        deadline = time.time() + 8
-        while True:
-            tried = [line.removeprefix("warm-up").strip() for line in self.all_log() if line.startswith("warm-up")]
-            if len(tried) >= count or time.time() > deadline:
-                return tried
-            time.sleep(0.2)
-
-    def languages(self) -> list[str]:
-        """What the languages were set to, each time."""
-        return [line.removeprefix("languages ") for line in self.fake_log() if line.startswith("languages ")]
-
-    def all_log(self) -> list[str]:
-        log = self.root / "fake.log"
-        return log.read_text().splitlines() if log.exists() else []
-
-    def wait_for(self, check, timeout: float, what: str) -> str:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            screen = self.screen()
-            if check(screen):
-                return screen
-            time.sleep(0.2)
-        raise TimeoutError(f"timed out waiting for {what}\n{self.screen()}")
 
     def draft(self) -> list[str]:
         """Lines of the prompt box: inside the left border, above the model line."""
@@ -255,19 +142,16 @@ class Tui:
         return " ".join(t for t in out if t)
 
     def messages_sent(self) -> list[dict]:
-        return user_messages(self.dirs["data"])
+        return user_messages(self.root / "server" / "data" if self.server else self.dirs["data"])
+
+    def sent(self) -> int:
+        return len(self.messages_sent())
 
     def close(self) -> None:
-        if session_exists(self.name):
-            tmux("kill-session", "-t", self.name)
-
-
-def session_exists(name: str) -> bool:
-    return subprocess.run(["tmux", "has-session", "-t", name], capture_output=True).returncode == 0
-
-
-def shell_quote(value: str) -> str:
-    return "'" + value.replace("'", "'\\''") + "'"
+        super().close()
+        if self.server and self.server.poll() is None:
+            self.server.terminate()
+            self.server.wait(timeout=10)
 
 
 def user_messages(data: Path) -> list[dict]:
@@ -285,23 +169,13 @@ def user_messages(data: Path) -> list[dict]:
         con.close()
 
 
-def isolated_env(dirs: dict) -> dict:
-    env = {
+def opencode_env(dirs: dict) -> dict:
+    return isolated_env() | {
         "HOME": os.environ["HOME"],
-        "PATH": os.environ["PATH"],
-        "TERM": os.environ.get("TERM", "xterm-256color"),
-        "LANG": os.environ.get("LANG", "C.UTF-8"),
         "XDG_CONFIG_HOME": str(dirs["config"]),
         "XDG_DATA_HOME": str(dirs["data"]),
         "XDG_STATE_HOME": str(dirs["state"]),
     }
-    # Where the audio server's socket is, for the real binary.
-    if "XDG_RUNTIME_DIR" in os.environ:
-        env["XDG_RUNTIME_DIR"] = os.environ["XDG_RUNTIME_DIR"]
-    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-        env[var] = BLACKHOLE
-    env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost,::1"
-    return env
 
 
 def free_port() -> int:
@@ -585,20 +459,11 @@ def check_real_silence(t: Tui):
     return ok, {"draft": t.draft(), "toast": t.toasts()}
 
 
-def play_clip(t: Tui) -> None:
-    time.sleep(0.5)
-    play = {k: v for k, v in os.environ.items() if k != "PIPEWIRE_NODE"}
-    # At full volume, not at the one the desktop remembers for music players:
-    # at zero, the clip would be silence.
-    keep = "{ state.restore-props = false }"
-    subprocess.run(["pw-play", "-P", keep, "--target", LOOP_SINK, t.clip], env=play, check=True)
-
-
 def check_real_clip(t: Tui):
     """The real binary, recording a clip played into a PipeWire sink."""
     t.type("Revisa")
     t.dictate_start(timeout=15)
-    play_clip(t)
+    t.play_clip()
     t.keys("Enter")
     t.inserted(timeout=60)
     draft = " ".join(t.draft())
@@ -610,7 +475,7 @@ def check_real_hold_clip(t: Tui):
     t.type("Revisa")
     with t.holding_space():
         t.recording(timeout=15)
-        play_clip(t)
+        t.play_clip()
     t.inserted(timeout=60)
     draft = " ".join(t.draft())
     return draft.startswith("Revisa ") and t.clip_text in draft, t.draft()
@@ -680,6 +545,22 @@ def check_hold_queued(t: Tui):
     log = [line for line in t.fake_log() if not line.startswith("serve ")]
     ok = t.draft() == [f"{TEXT} {TEXT}"] and log == ["start d1", "stop d1", "start d2", "stop d2"]
     return ok, {"draft": t.draft(), "log": log}
+
+
+def check_hold_busy(t: Tui):
+    """OpenCode does nothing for a while, twice, and reads the repeats late and
+    all at once: they are the same hold, and none of them is typed."""
+    t.type("Revisa")
+    with t.holding_space():
+        t.recording()
+        for _ in range(2):
+            with t.stopped():
+                time.sleep(0.8)
+            time.sleep(0.5)
+    t.inserted()
+    t.type("x")
+    log = [line for line in t.fake_log() if not line.startswith("serve ")]
+    return t.draft() == [f"Revisa {TEXT}x"] and log == ["start d1", "stop d1"], {"draft": t.draft(), "log": log}
 
 
 def check_hold_under_dialog(t: Tui):
@@ -959,11 +840,12 @@ def check_previous_language(t: Tui):
     for _ in range(2):
         seen.append(started_with(t))
         time.sleep(3.5)  # let the toast go
-    servers = subprocess.run(["pkill", "-f", f"{FAKE} serve"]).returncode
+    server = next(line.split()[1] for line in t.fake_log() if line.startswith("serve "))
+    subprocess.run(["kill", server], check=True)
     time.sleep(0.5)
     seen.append(started_with(t))
     started = sum(line.startswith("serve ") for line in t.fake_log())
-    ok = seen == ["", "after=ru", "after=ru"] and servers == 0 and started == 2
+    ok = seen == ["", "after=ru", "after=ru"] and started == 2
     return ok, {"asked": seen, "servers": started, "toast": t.toasts()}
 
 
@@ -1254,7 +1136,7 @@ def check_live_words_real(t: Tui):
     binary, and the final text takes their place."""
     t.type("Revisa")
     t.dictate_start(timeout=15)
-    playing = threading.Thread(target=play_clip, args=(t,))
+    playing = threading.Thread(target=t.play_clip)
     playing.start()
     seen = [["Revisa"]]
     while playing.is_alive():
@@ -1292,6 +1174,7 @@ CHECKS = {
     "hold-escape-restores": (check_hold_escape_restores, {}),
     "hold-too-short": (check_hold_too_short, {"fake": {"open_delay": 2}}),
     "hold-queued": (check_hold_queued, {"fake": {"delay": 2}}),
+    "hold-busy": (check_hold_busy, {}),
     "hold-under-dialog": (check_hold_under_dialog, {}),
     "hold-elsewhere": (check_hold_elsewhere, {}),
     "space-types": (check_space_types, {}),
@@ -1382,33 +1265,7 @@ def dialog_plugin(root: Path) -> Path:
     return package
 
 
-def start_loopback() -> subprocess.Popen:
-    """A temporary PipeWire sink whose sound comes out of a source, for the
-    dictation to record what is played into it. Gone once killed."""
-    proc = subprocess.Popen(
-        [
-            "pw-loopback",
-            f"--capture-props=media.class=Audio/Sink node.name={LOOP_SINK} audio.position=[MONO]",
-            f"--playback-props=media.class=Audio/Source node.name={LOOP_SOURCE} audio.position=[MONO]",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    time.sleep(1.5)
-    return proc
-
-
-def servers_left(binary: str) -> int:
-    """`serve` processes of `binary` still running."""
-    deadline = time.time() + 5
-    while True:
-        found = subprocess.run(["pgrep", "-f", f"{binary} serve"], capture_output=True, text=True).stdout.split()
-        if not found or time.time() > deadline:
-            return len(found)
-        time.sleep(0.2)
-
-
-def start_server(root: Path) -> tuple[subprocess.Popen, tuple[str, str]]:
+def start_server(root: Path) -> tuple[subprocess.Popen, str, str]:
     """`opencode serve` in its own process, as a remote server would run.
     It prints a generated password, which the TUI needs; it is not shown."""
     dirs = {d: root / "server" / d for d in ("config", "data", "state", "work")}
@@ -1419,7 +1276,7 @@ def start_server(root: Path) -> tuple[subprocess.Popen, tuple[str, str]]:
     with open(log, "w") as out:
         proc = subprocess.Popen(
             ["opencode", "serve", "--hostname", "127.0.0.1", "--port", str(port)],
-            env=isolated_env(dirs),
+            env=opencode_env(dirs),
             cwd=dirs["work"],
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -1428,101 +1285,40 @@ def start_server(root: Path) -> tuple[subprocess.Popen, tuple[str, str]]:
     while time.time() < deadline:
         for line in log.read_text(errors="replace").splitlines():
             if line.startswith("server password "):
-                return proc, (f"http://127.0.0.1:{port}", line.split(" ", 2)[2].strip())
+                return proc, f"http://127.0.0.1:{port}", line.split(" ", 2)[2].strip()
         time.sleep(0.3)
     proc.kill()
     raise TimeoutError("opencode serve did not start")
 
 
+def launch(case: Case) -> Tui:
+    tui = Tui(case)
+    tui.open()
+    return tui
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--binary", required=True, type=Path, help="media-dictate to test")
-    parser.add_argument("--only", nargs="*", help="run only these checks")
-    parser.add_argument("--keep", action="store_true", help="keep the temporary directory")
-    parser.add_argument("--clip", type=Path, help="a speech clip for real-clip")
-    parser.add_argument("--clip-text", default="", help="text the clip's transcription must contain")
-    parser.add_argument(
+    args = parser(__doc__)
+    args.add_argument(
         "--package",
         type=Path,
         help="check this `npm pack` tarball, unpacked without node_modules, instead of the checkout",
     )
-    args = parser.parse_args()
-    binary = str(args.binary.resolve())
-    FAKE.chmod(0o755)
+    args = args.parse_args()
     for tool in ("tmux", "opencode"):
         if shutil.which(tool) is None:
             print(f"{tool} not found on PATH", file=sys.stderr)
             return 2
-
     version = subprocess.run(["opencode", "--version"], capture_output=True, text=True).stdout.strip()
-    print(f"opencode {version}, tmux {tmux('-V').strip()}, {binary}")
-    root = Path(tempfile.mkdtemp(prefix="oc-dictate-check-"))
-    if args.package:
-        global PACKAGE_DIR
-        subprocess.run(["tar", "-xzf", str(args.package.resolve()), "-C", str(root)], check=True)
-        PACKAGE_DIR = root / "package"
+    print(f"opencode {version.split()[-1]}, {tmux('-V').strip()}, {args.binary or 'no real media-dictate'}")
+    if not args.package:
+        return 1 if run_checks(CHECKS, args, launch) else 0
+    global PACKAGE_DIR
+    with tempfile.TemporaryDirectory(prefix="dictate-package-") as unpacked:
+        subprocess.run(["tar", "-xzf", str(args.package.resolve()), "-C", unpacked], check=True)
+        PACKAGE_DIR = Path(unpacked) / "package"
         print(f"plugin from {args.package.name}")
-    failures = 0
-    try:
-        for name, (check, setup) in CHECKS.items():
-            if args.only and name not in args.only:
-                continue
-            if setup.get("clip") and not args.clip:
-                print(f"SKIP  {name:<24} needs --clip")
-                continue
-            if setup.get("real") and shutil.which("pw-loopback") is None:
-                print(f"SKIP  {name:<24} needs pw-loopback")
-                continue
-            case = root / name
-            case.mkdir()
-            used = binary if setup.get("real") else setup.get("binary", str(FAKE))
-            options = {"binary": used} | setup.get("options", {})
-            fake = {"log": str(case / "fake.log")} | setup.get("fake", {})
-            extra_env = {"FAKE_DICTATE": json.dumps(fake)}
-            if setup.get("on_path"):
-                bin_dir = case / "bin"
-                bin_dir.mkdir()
-                (bin_dir / "media-dictate").symlink_to(used)
-                extra_env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
-                options = {}
-                used = str(bin_dir / "media-dictate")
-            server = loopback = remote = tui = None
-            sent = left = 0
-            try:
-                if setup.get("remote"):
-                    server, remote = start_server(case)
-                if setup.get("real"):
-                    loopback = start_loopback()
-                    extra_env["PIPEWIRE_NODE"] = LOOP_SOURCE
-                tui = Tui(case, f"ocdc-{name}", options, remote, extra_env, setup.get("config_file", "cli.json"))
-                tui.clip, tui.clip_text = str(args.clip), args.clip_text
-                ok, observed = check(tui)
-                sent = len(user_messages(case / "server" / "data") if remote else tui.messages_sent())
-                tui.close()
-                left = servers_left(used)
-                ok = ok and sent == setup.get("sends", 0) and left == 0
-                print(
-                    f"{'PASS' if ok else 'FAIL'}  {name:<26} sent={sent} left={left}  "
-                    f"{json.dumps(observed, ensure_ascii=False)}"
-                )
-            except Exception as error:  # report and go on with the next check
-                ok = False
-                print(f"FAIL  {name:<26} {type(error).__name__}: {str(error).splitlines()[0]}")
-            finally:
-                if tui:
-                    tui.close()
-                for proc in (server, loopback):
-                    if proc:
-                        proc.terminate()
-                        proc.wait(timeout=10)
-            failures += not ok
-    finally:
-        if args.keep:
-            print(f"kept {root}")
-        else:
-            shutil.rmtree(root, ignore_errors=True)
-    print(f"{failures} failure(s)")
-    return 1 if failures else 0
+        return 1 if run_checks(CHECKS, args, launch) else 0
 
 
 if __name__ == "__main__":

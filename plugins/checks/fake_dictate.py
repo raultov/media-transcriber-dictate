@@ -220,6 +220,8 @@ class Fake:
         if self.config.get("old"):
             print("error: unrecognized subcommand 'languages'", file=sys.stderr)
             sys.exit(2)
+        codes = {name.lower(): code for code, name in LANGUAGES.items()}
+        wanted = [codes.get(each, each) for each in wanted]
         if unknown := [code for code in wanted if code not in LANGUAGES and wanted != ["any"]]:
             print(f"error: Unknown language '{unknown[0]}'", file=sys.stderr)
             sys.exit(4)
