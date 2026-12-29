@@ -216,8 +216,8 @@ the protocol is in [`docs/serve-protocol.md`](../../docs/serve-protocol.md).
 ## Development
 
 ```bash
-bun install          # or npm install
-bun run typecheck
+npm ci --ignore-scripts
+npm run typecheck
 npm test             # protocol, binary lookup, setup and the like, with Node 23.6 or later
 python3 ../checks/check_opencode.py --binary ../../target/release/media-dictate \
     --clip clip.wav --clip-text "words said in the clip"

@@ -53,8 +53,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+      # Those in package-lock.json and no other, the indirect ones too.
       - name: Install the type packages
-        run: npm install --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Typecheck
         run: npx tsc --noEmit -p tsconfig.json
       - name: Tests

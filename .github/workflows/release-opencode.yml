@@ -38,8 +38,9 @@ jobs:
             found { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md still marks $version as unreleased" >&2; exit 1; }
           grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md has no section for $version" >&2; exit 1; }
+      # Those in package-lock.json and no other, the indirect ones too.
       - name: Install the type packages
-        run: npm install --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Typecheck
         run: npx tsc --noEmit -p tsconfig.json
       - name: Tests

@@ -59,6 +59,10 @@ GPU, and without one (`VK_DRIVER_FILES=/nonexistent` on Linux).
   `plugins/claude-code/hooks/shared/` that has to be the same: each one is
   installed on its own. After a change, copy it. Only erasable TypeScript goes
   there, as Node and Claude Code run it as it is.
+- What the OpenCode plugin is built with is locked, as it is installed by the job
+  that publishes to npm. After changing it, run `npm install --package-lock-only
+  --ignore-scripts --before=<a week ago>` in `plugins/opencode` and commit
+  `package-lock.json`.
 - In the Claude Code plugin, `$` goes only to functions declared at the top of a
   file, called by their own name. There is no Node, and a hook has 50 ms.
 - A change to either is not done until `plugins/checks/check_opencode.py` or
