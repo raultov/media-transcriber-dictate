@@ -16,7 +16,7 @@
         "source": "git-subdir",
         "url": "https://github.com/raultov/media-transcriber-dictate.git",
         "path": "plugins/claude-code",
-        "ref": "claude-code-v0.1.2"
+        "ref": "claude-code-v0.1.3"
       }
     }
   ]
