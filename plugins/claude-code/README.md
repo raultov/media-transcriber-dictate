@@ -216,7 +216,7 @@ To check it, have Claude Code list all that the installed plugin hooks and calls
 with the version that `claude plugin list` shows:
 
 ```bash
-claude plugin validate ~/.claude/plugins/cache/raultov/media-dictate/0.1.2
+claude plugin validate ~/.claude/plugins/cache/raultov/media-dictate/0.1.3
 ```
 
 A plugin that saw or approved what Claude runs would have `tool.call` or
