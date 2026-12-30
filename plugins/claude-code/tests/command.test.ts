@@ -75,7 +75,7 @@ describe("/dictate model", () => {
     await claude.pass()
     expect(claude.runs).toContain("models download small")
     expect(claude.options).toEqual({ "media-dictate.model": "small" })
-    expect(claude.toasts).toEqual(["Dictation model: small"])
+    expect(claude.lasting).toEqual(["small is downloaded: it is the dictation model from now on"])
   })
 
   test("a download does not cut a dictation short", async ($, on) => {
@@ -96,6 +96,7 @@ describe("/dictate model", () => {
     const claude = new Claude($, on, { run: program(failed), answer: () => "Download it" })
     await claude.command("model small")
     expect(claude.toasts).toEqual(["small was not downloaded: no route to the host"])
+    expect(claude.lasting).toEqual(claude.toasts)
     expect(claude.options).toEqual({})
   })
 

@@ -994,7 +994,8 @@ def check_gpu(t: Session):
 
 def check_model_download(t: Session):
     """One that is missing is downloaded if the user agrees, who goes on
-    dictating with the one before, and is used once it is there."""
+    dictating with the one before, and is used once it is there. The
+    conversation says so, and goes on saying it: it takes minutes."""
     t.ask("/dictate model small", "small is not on this machine")
     t.keys("Escape")
     declined = not any(line.startswith("download") for line in t.fake_log())
@@ -1002,12 +1003,14 @@ def check_model_download(t: Session):
     t.keys("Enter")
     t.wait_for(lambda s: "downloading small…" in s, 5, "the download")
     meanwhile = started_with(t)
-    t.told("Dictation model: small", timeout=15)
+    done = "small is downloaded: it is the dictation model from now on"
+    t.answered(done, timeout=15)
     time.sleep(0.5)
     gone = "downloading" not in t.footer()
     after = started_with(t)
-    ok = declined and gone and [meanwhile, after] == ["", "small"]
-    return ok, {"declined": declined, "gone": gone, "models": [meanwhile, after]}
+    stays = done in " ".join(t.screen().split())
+    ok = declined and gone and stays and [meanwhile, after] == ["", "small"]
+    return ok, {"declined": declined, "gone": gone, "stays": stays, "models": [meanwhile, after]}
 
 
 def check_model_download_fails(t: Session):

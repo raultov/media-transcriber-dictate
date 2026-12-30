@@ -124,11 +124,14 @@ async function download($: EngineInterface, name: string): Promise<void> {
     // One in progress would end with the plugin.
     while (isDictating()) await $.clock.sleep(WAIT_MS)
     downloading = undefined
-    tell($, `Dictation model: ${name}`)
+    // It stays in the conversation. A message would go away with the plugin.
+    $.ui.log(`${name} is downloaded: it is the dictation model from now on`)
     await setOption($, "model", name)
   } catch (error) {
     downloading = undefined
-    tell($, `${name} was not downloaded: ${whyNot(messageOf(error))}`, "long")
+    const why = `${name} was not downloaded: ${whyNot(messageOf(error))}`
+    $.ui.log(why)
+    tell($, why, "long")
   }
   setNotice($, undefined)
 }

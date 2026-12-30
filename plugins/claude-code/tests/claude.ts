@@ -67,6 +67,8 @@ export class Claude {
   box: Box = { text: "", cursor: 0 }
   decorations: readonly PromptDecoration[] = []
   readonly toasts: string[] = []
+  /** The lines that stay in the conversation. */
+  readonly lasting: string[] = []
   /** The commands of the plugin. */
   readonly commands: string[] = []
   /** What `serve` was asked for, without the version of the protocol. */
@@ -115,6 +117,10 @@ export class Claude {
     on("session.end", () => ({}) as never)
     on("ui.toast", (_, e) => {
       this.toasts.push(e.text)
+      return { value: undefined }
+    })
+    on("ui.log", (_, e) => {
+      this.lasting.push(e.text)
       return { value: undefined }
     })
     on("config.set", (_, e) => {

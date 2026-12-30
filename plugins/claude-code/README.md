@@ -158,10 +158,10 @@ They need `media-dictate` 0.6.0. With an older one, the text comes when you stop
 ### The model
 
 `/dictate model` lists the Whisper models and changes to the one you pick from
-the next dictation on. One that is not installed is downloaded if you agree, and
-you can go on dictating meanwhile. `/dictate model small` changes without
-asking, and `/dictate model default` goes back to the one in the settings of
-`media-dictate`.
+the next dictation on. One that is not installed is downloaded if you agree: you
+can go on dictating meanwhile, and the conversation says when it is ready.
+`/dictate model small` changes without asking, and `/dictate model default` goes
+back to the one in the settings of `media-dictate`.
 
 On the CPU, `base` is the fastest. `small` takes about three times as long and
 gets fewer words wrong: half as many in Russian. The other two are slow, so they
