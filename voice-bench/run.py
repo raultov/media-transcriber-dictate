@@ -196,6 +196,8 @@ def main() -> int:
     wrong = 0
     for model in asked.models.split(","):
         print(f"\n### {model}, {sum(clip.secs for clip in clips) / 60:.1f} minutes\n")
+        # As the plugins do: a dictation does not use a GPU that has not been tried.
+        subprocess.run([asked.binary, "warm-up", "--model", model], capture_output=True)
         server = Server(asked.binary, clips)
         results = []
         for clip in clips:
