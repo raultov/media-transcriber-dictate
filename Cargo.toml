@@ -7,8 +7,8 @@ license = "MIT"
 repository = "https://github.com/raultov/media-transcriber-dictate"
 homepage = "https://github.com/raultov/media-transcriber-dictate#readme"
 readme = "README.md"
-# The OpenCode plugin is a separate npm package, not part of the crate.
-exclude = ["plugins/"]
+# The plugins are installed on their own, and the bench is for this repository.
+exclude = ["plugins/", "voice-bench/"]
 keywords = ["whisper", "dictation", "speech-to-text", "cli"]
 categories = ["multimedia::audio", "command-line-utilities"]
 

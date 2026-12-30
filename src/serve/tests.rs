@@ -6,6 +6,7 @@ use std::thread::JoinHandle;
 use super::*;
 use crate::audio::capture::Format;
 use crate::audio::synthetic::{Flag, Synthetic};
+use crate::audio::wav::tests::write_wav;
 use crate::config::Config;
 use crate::transcribe::Timings;
 
@@ -511,6 +512,21 @@ fn test_microphone_failures_have_their_code() {
     session.request("start", "d2");
     assert_eq!(session.expect("error", "d2")["code"], "DEVICE_BUSY");
     session.close();
+}
+
+#[test]
+fn test_each_dictation_hears_the_next_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = ["one.wav", "two.wav"].map(|name| dir.path().join(name));
+    for file in &files {
+        write_wav(file, 16_000, 1, &[0; 160]);
+    }
+    let platform = Local::playing(&files).unwrap();
+    for file in &files {
+        let source = platform.open(None).unwrap();
+        assert_eq!(source.name(), file.display().to_string());
+    }
+    assert!(platform.open(None).is_err());
 }
 
 #[test]

@@ -178,6 +178,20 @@ pub trait Source {
     fn start(&mut self, producer: Producer) -> Result<(), CaptureError>;
 }
 
+impl Source for Box<dyn Source> {
+    fn format(&self) -> Format {
+        (**self).format()
+    }
+
+    fn name(&self) -> String {
+        (**self).name()
+    }
+
+    fn start(&mut self, producer: Producer) -> Result<(), CaptureError> {
+        (**self).start(producer)
+    }
+}
+
 enum Control {
     Stop,
     Cancel,

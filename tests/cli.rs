@@ -65,6 +65,12 @@ fn wav_in_another_format_exits_4() {
 }
 
 #[test]
+fn serve_reads_the_recordings_to_play_before_it_is_ready() {
+    let output = dictate(&["serve", "--play", "/no/such.wav"]);
+    assert_fails(&output, 4, "Cannot read the WAV file");
+}
+
+#[test]
 fn missing_model_exits_3() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let wav = dir.path().join("clip.wav");

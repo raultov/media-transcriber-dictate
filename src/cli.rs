@@ -71,12 +71,21 @@ pub enum Command {
     /// microphone only when asked. Used by the client plugins: not a stable
     /// interface.
     #[command(hide = true)]
-    Serve,
+    Serve(ServeArgs),
     /// Append the text in TEXT_FILE to the prompt draft in DRAFT, standing in
     /// for the editor a client opens with `VISUAL`. Used by the client
     /// plugins: not a stable interface.
     #[command(hide = true)]
     Insert(InsertArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ServeArgs {
+    /// Dictate these recordings, one in each dictation and as fast as they
+    /// were said, without opening the microphone: 16 kHz mono 16-bit WAV
+    /// files. A diagnostic
+    #[arg(long, value_name = "WAV", num_args = 1..)]
+    pub play: Vec<PathBuf>,
 }
 
 #[derive(Args, Debug)]
@@ -260,7 +269,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Doctor(args) => doctor_command(&args),
         Command::WarmUp(args) => warm_up_command(&args),
         Command::Transcribe(args) => transcribe_command(&args),
-        Command::Serve => serve::serve(),
+        Command::Serve(args) => serve::serve(&args.play),
         Command::Insert(args) => {
             draft::insert_file(&args.text_file, &args.draft).map(|()| Exit::Success)
         }

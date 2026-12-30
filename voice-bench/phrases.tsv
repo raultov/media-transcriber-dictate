@@ -1,0 +1,17 @@
+es-01	Revisa por qué no pasan los tests.
+es-02	Añade un botón nuevo en la página principal que abra los ajustes.
+es-03	Quiero que mires el último commit y me digas qué ficheros han cambiado y por qué.
+es-04	Primero lee la documentación, después escribe un plan corto y solo entonces cambia el código. Si algo no está claro, pregúntame.
+es-05	Esta mañana he probado el programa en mi ordenador. Funciona bien, pero a veces se cierra sin dar ningún error. Busca la causa, arréglala y escribe un test para que no vuelva a pasar. Después haz un commit, pero no publiques nada sin mi permiso.
+en-01	Check why the tests are failing.
+en-02	Add a new button to the main page that opens the settings.
+en-03	I want you to look at the last commit and tell me which files changed, and why.
+en-04	First read the documentation, then write a short plan, and only after that change the code. If anything is not clear, ask me.
+en-05	This morning I tried the program on my computer. It works well, but sometimes it closes without any error. Find the cause, fix it, and write a test so that it does not happen again. Then make a commit, but do not publish anything without my permission.
+ru-01	Проверь, пожалуйста, почему тесты не проходят.
+ru-02	Добавь новую кнопку на главную страницу, и пусть она открывает настройки.
+ru-03	Я хочу, чтобы ты посмотрел последний коммит и сказал мне, какие файлы изменились и почему.
+ru-04	Сначала прочитай документацию, потом напиши короткий план и только после этого меняй код. Если что-то непонятно, спроси меня.
+ru-05	Когда я говорю по-русски, в начале фразы всё пишется правильно, но через несколько слов текст почему-то появляется на испанском языке и так остаётся до конца.
+ru-06	И очень легко сделать ошибку, если не смотреть, что написано на экране. Поэтому я всегда читаю текст ещё раз.
+ru-07	Сегодня утром я проверил программу на своём компьютере. Она работает хорошо, но иногда закрывается без ошибки. Найди причину, исправь её и напиши тест, чтобы это больше не повторилось. Потом сделай коммит, но ничего не публикуй без моего разрешения.

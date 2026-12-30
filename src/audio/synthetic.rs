@@ -4,17 +4,16 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::capture::{CaptureError, Format, Producer, Source};
+use super::playback;
 
 /// Delivery speed relative to real time: fast tests, while the queue still
 /// drains between blocks as it does with a microphone.
 const SPEEDUP: f64 = 10.0;
 /// Frames per block, as a sound card delivers about every 10 ms at 48 kHz.
 const BLOCK_FRAMES: usize = 480;
-/// How often an endless source catches up with the clock.
-const ENDLESS_TICK: Duration = Duration::from_millis(5);
 
 /// After how many blocks the source fails, and with what.
 type Failure = (usize, fn() -> CaptureError);
@@ -132,27 +131,8 @@ impl Feed {
         }
         self.done.set(true);
         if self.endless {
-            self.run_endless(&mut producer);
-        }
-    }
-
-    /// Silence in real time, paced by the clock rather than by sleeps,
-    /// which overshoot on a busy machine. When stopped, it first delivers
-    /// what was due up to then.
-    fn run_endless(&self, producer: &mut Producer) {
-        let channels = usize::from(self.format.channels.max(1));
-        let rate = f64::from(self.format.sample_rate.max(1));
-        let started = Instant::now();
-        let mut delivered = 0;
-        loop {
-            let due = (started.elapsed().as_secs_f64() * rate) as usize;
-            let frames = due.saturating_sub(delivered);
-            producer.push(std::iter::repeat_n(0.0, frames * channels));
-            delivered += frames;
-            if self.stop.is_set() {
-                return;
-            }
-            std::thread::sleep(ENDLESS_TICK);
+            let per_second = f64::from(self.format.sample_rate) * f64::from(self.format.channels);
+            playback::play(&[], per_second, &mut producer, &self.stop.0);
         }
     }
 }

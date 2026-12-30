@@ -4,6 +4,14 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `serve --play <WAV>...`, hidden: each dictation hears the next recording
+  instead of the microphone. `voice-bench/`, in the repository, uses it to tell
+  how a change, a model or another computer does with your own voice.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added

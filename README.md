@@ -493,6 +493,19 @@ MT_E2E_CORPUS=../e2e-corpus MT_E2E_MODEL=~/.cache/media-transcriber-mcp/ggml-bas
     cargo test --release --test equivalence -- --ignored
 ```
 
+`voice-bench/` dictates your own recordings, with the real `serve` and as fast as
+you said them. It tells how a change, a model or another computer does with your
+voice and your accent. Git ignores the recordings, and they never leave your
+machine:
+
+```bash
+python3 voice-bench/record.py              # shows phrases in Spanish, English and Russian to read aloud
+python3 voice-bench/record.py --free ru    # or say anything, and correct what it heard
+python3 voice-bench/run.py --binary target/release/media-dictate --models base,small
+```
+
+It fails if a text, or the last words shown before it, are in another language.
+
 Locally this repository usually sits in a `media-transcriber/` Cargo
 workspace next to media-transcriber-core; see `AGENTS.md`.
 

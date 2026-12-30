@@ -2,6 +2,7 @@
 
 pub mod capture;
 pub mod mic;
+pub mod playback;
 pub mod resample;
 #[cfg(test)]
 pub mod synthetic;

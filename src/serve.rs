@@ -22,12 +22,12 @@
 //! text ever leave the process except as the `partial` and `final` the plugin
 //! asked for.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use media_transcriber_core::{DEFAULT_IDLE_TIMEOUT, Engine, Language};
@@ -36,6 +36,8 @@ use serde_json::Value;
 
 use crate::audio::capture::{CaptureError, Limits, Listener, Recorder, Source};
 use crate::audio::mic::Microphone;
+use crate::audio::playback::Playback;
+use crate::audio::wav;
 use crate::config::{self, Overrides, Settings};
 use crate::error::{DictateError, Exit};
 use crate::gpu;
@@ -267,10 +269,31 @@ pub trait Decoder: Send + 'static {
 }
 
 /// The user's settings file and the microphone.
-struct Local;
+#[derive(Default)]
+struct Local {
+    /// What each dictation hears instead of the microphone, in order.
+    recordings: Option<Mutex<VecDeque<Playback>>>,
+}
+
+impl Local {
+    /// Takes the audio from these WAV files, unless there are none.
+    fn playing(files: &[PathBuf]) -> Result<Self, DictateError> {
+        let read = |path: &PathBuf| {
+            let samples = wav::read_pcm16k_mono(path)?;
+            Ok(Playback::new(path.display().to_string(), samples.into()))
+        };
+        let recordings = files
+            .iter()
+            .map(read)
+            .collect::<Result<_, DictateError>>()?;
+        Ok(Self {
+            recordings: (!files.is_empty()).then(|| Mutex::new(recordings)),
+        })
+    }
+}
 
 impl Platform for Local {
-    type Source = Microphone;
+    type Source = Box<dyn Source>;
     type Job = Prepared;
 
     fn settings(&self, overrides: &Overrides<'_>) -> Result<Settings, DictateError> {
@@ -285,8 +308,17 @@ impl Platform for Local {
         job.affords_preview()
     }
 
-    fn open(&self, device: Option<&str>) -> Result<Microphone, CaptureError> {
-        Microphone::open(device)
+    fn open(&self, device: Option<&str>) -> Result<Box<dyn Source>, CaptureError> {
+        let Some(recordings) = &self.recordings else {
+            return Ok(Box::new(Microphone::open(device)?));
+        };
+        let mut recordings = recordings.lock().unwrap_or_else(PoisonError::into_inner);
+        match recordings.pop_front() {
+            Some(next) => Ok(Box::new(next)),
+            None => Err(CaptureError::Backend(
+                "every recording was dictated already".to_string(),
+            )),
+        }
     }
 }
 
@@ -421,13 +453,15 @@ enum Work<J> {
 }
 
 /// Serves the plugin on stdin and stdout until stdin closes, or there is no
-/// dictation for a long time.
-pub fn serve() -> Result<Exit, DictateError> {
+/// dictation for a long time. With `recordings`, WAV files, each dictation
+/// hears the next one instead of the microphone.
+pub fn serve(recordings: &[PathBuf]) -> Result<Exit, DictateError> {
+    let platform = Local::playing(recordings)?;
     let (inputs_tx, inputs) = mpsc::channel();
     let reader = inputs_tx.clone();
     std::thread::spawn(move || read_lines(std::io::stdin().lock(), &reader));
     run(
-        Arc::new(Local),
+        Arc::new(platform),
         Whisper::default(),
         &inputs,
         inputs_tx,
