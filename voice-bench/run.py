@@ -3,12 +3,19 @@
 fast as they were said, and compares what it writes with what was said.
 
 usage: run.py [--binary target/release/media-dictate] [--models base,small] [-v] [ru-01 ...]
+       run.py --keep    the texts of this run are the ones to compare with from now on
 
 Each recording needs its text next to it: `ru-01.wav` and `ru-01.txt`, with the
 language first in the name. The ones of each language take turns, so each comes
-after another language, which is the hard part. Your settings file counts, for
-the languages in it. Fails if a text, or the last words shown while it was
-being said, are in another language.
+after another language, which is the hard part. A folder in `voice/` has the
+voice of somebody else, and in its file `languages` the ones they speak, such as
+`ru,es,en`. Without that file, those in your settings file count.
+
+Fails if a text, or the last words shown while it was being said, are in
+another language, and if more words are wrong than in the texts kept in
+`texts.json`, next to the recordings: those of the first run, or of the last
+one with `--keep`. A computer writes the same every time, so any other text
+comes from what has changed.
 """
 
 import argparse
@@ -60,6 +67,36 @@ class Result:
 
     def is_wrong(self) -> bool:
         return self.ends_astray() or self.text["language"] != self.clip.language
+
+
+class Voice:
+    """The recordings of somebody, and what was written of them before."""
+
+    def __init__(self, folder: Path, wanted: tuple[str, ...]):
+        self.name = "you" if folder == VOICE else folder.name
+        clips = [Clip(wav) for wav in sorted(folder.glob("*.wav")) if wav.with_suffix(".txt").exists()]
+        self.clips = by_turns([clip for clip in clips if clip.name.startswith(wanted)])
+        languages = folder / "languages"
+        self.settings = {"language": languages.read_text().strip()} if languages.exists() else {}
+        self.file = folder / "texts.json"
+        self.texts = json.loads(self.file.read_text()) if self.file.exists() else {}
+
+    def compare(self, model: str, results: list["Result"], keep: bool) -> int:
+        """How many more words are wrong than in the texts kept. Tells which ones have changed."""
+        more = 0
+        for result in results:
+            clip, now = result.clip, result.text["text"]
+            # A GPU does not write exactly what the CPU does.
+            kept = self.texts.setdefault(f"{model}, {result.text['backend']}", {})
+            was = kept.setdefault(clip.name, now)
+            if was != now:
+                before, after = (errors(words(text), clip.said) for text in (was, now))
+                print(f"\n{clip.name}: {before} words wrong before, {after} now\n    before  {was}\n    now     {now}")
+                more += after - before
+            if keep:
+                kept[clip.name] = now
+        self.file.write_text(json.dumps(self.texts, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+        return more
 
 
 def words(text: str) -> list[str]:
@@ -121,8 +158,8 @@ class Server:
                 shown.append((at - began, event["language"], event["text"]))
         return shown
 
-    def dictate(self, clip: Clip, model: str) -> Result:
-        self.send(type="start", id=clip.name, model=model, preview=True)
+    def dictate(self, clip: Clip, **settings) -> Result:
+        self.send(type="start", id=clip.name, preview=True, **settings)
         self.until("recording")
         shown = self.partials(clip.secs + RELEASE_SECS)
         released = time.monotonic()
@@ -181,32 +218,43 @@ def sum_up(results: list[Result]) -> None:
         print(f"{language:10}{until_the_end:>32}{live:>16.0f} %{f'{elsewhere} of {len(own)}':>17}{text:>11.0f} %{wait:>6.1f} s")
 
 
+def bench(voice: Voice, model: str, asked: argparse.Namespace) -> list[str]:
+    """Dictates it all with a model. Returns what is wrong."""
+    print(f"\n### {voice.name}, {model}, {sum(clip.secs for clip in voice.clips) / 60:.1f} minutes\n")
+    server = Server(asked.binary, voice.clips)
+    results = []
+    for clip in voice.clips:
+        results.append(server.dictate(clip, model=model, **voice.settings))
+        tell(results[-1], asked.verbose)
+    server.close()
+    sum_up(results)
+    wrong = [f"{result.clip.name} is in another language" for result in results if result.is_wrong()]
+    if (more := voice.compare(model, results, asked.keep)) > 0 and not asked.keep:
+        wrong.append(f"{more} more words wrong than before")
+    return [f"{voice.name}, {model}: {what}" for what in wrong]
+
+
 def main() -> int:
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("clips", nargs="*", help="the names of some recordings, or how they begin; all by default")
     args.add_argument("--binary", default="media-dictate")
     args.add_argument("--models", default="small", help="one or several, separated by commas")
-    args.add_argument("--voice", type=Path, default=VOICE, help="where the recordings are")
+    args.add_argument("--voice", type=Path, help="the folder of one voice; by default, all those in voice/")
+    args.add_argument("--keep", action="store_true", help="compare with the texts of this run from now on")
     args.add_argument("-v", "--verbose", action="store_true", help="all that is shown while each one is being said")
     asked = args.parse_args()
-    clips = [Clip(wav) for wav in sorted(asked.voice.glob("*.wav")) if wav.with_suffix(".txt").exists()]
-    clips = by_turns([clip for clip in clips if not asked.clips or clip.name.startswith(tuple(asked.clips))])
-    if not clips:
-        sys.exit(f"No recordings with their text in {asked.voice}: make some with record.py")
-    wrong = 0
+    folders = [asked.voice.resolve()] if asked.voice else [VOICE, *sorted(VOICE.glob("*/"))]
+    voices = [voice for folder in folders if (voice := Voice(folder, tuple(asked.clips) or ("",))).clips]
+    if not voices:
+        sys.exit(f"No recordings with their text in {asked.voice or VOICE}: make some with record.py")
+    wrong = []
     for model in asked.models.split(","):
-        print(f"\n### {model}, {sum(clip.secs for clip in clips) / 60:.1f} minutes\n")
         # As the plugins do: a dictation does not use a GPU that has not been tried.
         subprocess.run([asked.binary, "warm-up", "--model", model], capture_output=True)
-        server = Server(asked.binary, clips)
-        results = []
-        for clip in clips:
-            results.append(server.dictate(clip, model))
-            tell(results[-1], asked.verbose)
-        server.close()
-        sum_up(results)
-        wrong += sum(result.is_wrong() for result in results)
-    return min(wrong, 1)
+        for voice in voices:
+            wrong += bench(voice, model, asked)
+    print("\nFAILED\n  " + "\n  ".join(wrong) if wrong else "\nAll in its language, and no more words wrong than before")
+    return min(len(wrong), 1)
 
 
 if __name__ == "__main__":

@@ -53,6 +53,11 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
 or the engine, also `make clippy test FEATURES=vulkan`, and dictate with a
 GPU, and without one (`VK_DRIVER_FILES=/nonexistent` on Linux).
 
+If there are recordings in `voice-bench/voice/`, `make voices FEATURES=vulkan`
+must pass too before a release, and after touching the language or how a text is
+decoded. They are the voices of real people: git ignores them, and they never
+leave the machine.
+
 ## Plugins
 
 - What both plugins need is in `plugins/opencode/src/shared/`, with a copy in

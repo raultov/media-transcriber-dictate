@@ -510,9 +510,13 @@ python3 voice-bench/record.py              # shows phrases in Spanish, English a
 python3 voice-bench/record.py --free ru    # or say anything, and correct what it heard
 python3 voice-bench/record.py --voice voice-bench/voice/ana    # somebody else's voice; run.py takes it too
 python3 voice-bench/run.py --binary target/release/media-dictate --models base,small
+make voices FEATURES=vulkan                # this build with every voice, on base, small and turbo
 ```
 
-It fails if a text, or the last words shown before it, are in another language.
+It fails if a text, or the last words shown before it, are in another language,
+and if more words are wrong than the first time it ran, or than the last time it
+ran with `--keep`. A folder of somebody else has the languages they speak in a
+file `languages`, the mother tongue first; for yours, your settings count.
 
 Locally this repository usually sits in a `media-transcriber/` Cargo
 workspace next to media-transcriber-core; see `AGENTS.md`.

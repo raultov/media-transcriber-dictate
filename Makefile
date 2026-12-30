@@ -1,4 +1,4 @@
-.PHONY: all fmt fmt-check clippy test test-lib doc dupes publish-check check lock help
+.PHONY: all fmt fmt-check clippy test test-lib voices doc dupes publish-check check lock help
 
 # Cargo features for every gate. Empty = the default CPU-only build. Not
 # `--all-features`: the GPU backends (cuda, vulkan, metal) each need their own
@@ -28,6 +28,14 @@ test:
 # Unit tests only (fast inner loop, not a gate)
 test-lib:
 	cargo test --lib $(FEAT)
+
+# Not a gate, as only you have the recordings (voice-bench/record.py makes them):
+# dictates them with this build, in as long as it took to say them, per model.
+MODELS    ?= base,small,large-v3-turbo-q5_0
+voices:
+	cargo build --release $(FEAT)
+	@target=$$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])') \
+	  && python3 voice-bench/run.py --binary "$$target/release/media-dictate" --models $(MODELS)
 
 doc:
 	cargo doc --no-deps $(FEAT)
@@ -62,5 +70,6 @@ help:
 	@echo "make check         - all gates (fmt-check, clippy, test, doc, dupes, publish-check)"
 	@echo "make fmt           - auto-format"
 	@echo "make test-lib      - unit tests only"
+	@echo "make voices        - dictate the recordings in voice-bench/voice, if you have any"
 	@echo "make lock          - refresh Cargo.lock outside the development workspace"
 	@echo "FEATURES=vulkan    - run any gate on a GPU build"

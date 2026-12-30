@@ -83,6 +83,14 @@ def take(wav: Path) -> bool:
         draft.unlink(missing_ok=True)
 
 
+def ask_languages(voice: Path) -> None:
+    """The ones somebody else speaks, for `run.py`. Yours are in your settings file."""
+    file = voice / "languages"
+    if voice.resolve() != VOICE and not file.exists():
+        if answer := input("The languages you speak, first your mother tongue, such as ru,es,en: ").strip():
+            file.write_text(answer + "\n")
+
+
 def read_phrases(voice: Path, languages: list[str]) -> None:
     lines = (HERE / "phrases.tsv").read_text().splitlines()
     phrases = [line.split("\t") for line in lines if line]
@@ -144,6 +152,7 @@ def main() -> None:
     asked = args.parse_args()
     asked.voice.mkdir(parents=True, exist_ok=True)
     try:
+        ask_languages(asked.voice)
         if asked.free:
             speak_freely(asked.voice, asked.free, asked.binary)
         else:
