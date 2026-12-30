@@ -216,6 +216,8 @@ def sum_up(results: list[Result]) -> None:
         wait = sorted(result.wait for result in own)[len(own) // 2]
         until_the_end = f"{astray:.0f} %, {ends} of {len(own)} to the end"
         print(f"{language:10}{until_the_end:>32}{live:>16.0f} %{f'{elsewhere} of {len(own)}':>17}{text:>11.0f} %{wait:>6.1f} s")
+    # More than one, if the GPU was given up halfway.
+    print(f"on {', '.join(sorted({result.text['backend'] for result in results}))}")
 
 
 def bench(voice: Voice, model: str, asked: argparse.Namespace) -> list[str]:
