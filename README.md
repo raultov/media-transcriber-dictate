@@ -505,6 +505,7 @@ machine:
 ```bash
 python3 voice-bench/record.py              # shows phrases in Spanish, English and Russian to read aloud
 python3 voice-bench/record.py --free ru    # or say anything, and correct what it heard
+python3 voice-bench/record.py --voice voice-bench/voice/ana    # somebody else's voice; run.py takes it too
 python3 voice-bench/run.py --binary target/release/media-dictate --models base,small
 ```
 

@@ -4,6 +4,7 @@ the recording is kept with its text in `voice/`, which git ignores.
 
 usage: record.py [es|en|ru ...]     the phrases you have not recorded yet
        record.py --free ru          whatever you say, whose text you then correct
+       record.py --voice voice-bench/voice/ana ...    somebody else's voice, apart
 
 Nothing leaves this machine. Records with `pw-record` or `arecord`, from the
 system's default microphone. Elsewhere, any program that writes a 16 kHz mono
@@ -82,13 +83,13 @@ def take(wav: Path) -> bool:
         draft.unlink(missing_ok=True)
 
 
-def read_phrases(languages: list[str]) -> None:
+def read_phrases(voice: Path, languages: list[str]) -> None:
     lines = (HERE / "phrases.tsv").read_text().splitlines()
     phrases = [line.split("\t") for line in lines if line]
     missing = [
         (name, text)
         for name, text in phrases
-        if (not languages or name.split("-")[0] in languages) and not (VOICE / f"{name}.wav").exists()
+        if (not languages or name.split("-")[0] in languages) and not (voice / f"{name}.wav").exists()
     ]
     if not missing:
         print("You have recorded them all. To repeat one, delete its .wav")
@@ -97,7 +98,7 @@ def read_phrases(languages: list[str]) -> None:
         answer = input("  Enter records, s skips it, q quits ").strip().lower()
         if answer == "q":
             return
-        wav = VOICE / f"{name}.wav"
+        wav = voice / f"{name}.wav"
         if answer != "s" and take(wav):
             wav.with_suffix(".txt").write_text(text + "\n")
 
@@ -121,11 +122,11 @@ def edited(text: str) -> str:
         readline.set_startup_hook()
 
 
-def speak_freely(language: str, binary: str) -> None:
+def speak_freely(voice: Path, language: str, binary: str) -> None:
     """Records whatever the user says, one after another."""
     while True:
-        number = 1 + sum(1 for _ in VOICE.glob(f"{language}-free-*.wav"))
-        wav = VOICE / f"{language}-free-{number:02d}.wav"
+        number = 1 + sum(1 for _ in voice.glob(f"{language}-free-*.wav"))
+        wav = voice / f"{language}-free-{number:02d}.wav"
         print(f"\n{wav.stem}: say anything, as you would to dictate it")
         if input("  Enter records, q quits ").strip().lower() == "q":
             return
@@ -138,17 +139,18 @@ def main() -> None:
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("languages", nargs="*", metavar="LANGUAGE", help="es, en or ru; all by default")
     args.add_argument("--free", metavar="LANGUAGE", help="record whatever you say in this language")
+    args.add_argument("--voice", type=Path, default=VOICE, help="where the recordings go")
     args.add_argument("--binary", default="media-dictate", help="writes what it hears in --free, for you to correct")
     asked = args.parse_args()
-    VOICE.mkdir(exist_ok=True)
+    asked.voice.mkdir(parents=True, exist_ok=True)
     try:
         if asked.free:
-            speak_freely(asked.free, asked.binary)
+            speak_freely(asked.voice, asked.free, asked.binary)
         else:
-            read_phrases(asked.languages)
+            read_phrases(asked.voice, asked.languages)
     except (KeyboardInterrupt, EOFError):
         print()
-    print(f"\n{sum(1 for _ in VOICE.glob('*.wav'))} recordings in {VOICE}")
+    print(f"\n{sum(1 for _ in asked.voice.glob('*.wav'))} recordings in {asked.voice}")
 
 
 if __name__ == "__main__":
