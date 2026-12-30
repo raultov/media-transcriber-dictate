@@ -814,10 +814,23 @@ def check_model_old_server(t: Tui):
     return seen == ["", "large-v3-turbo-q5_0 no-words"], {"models": seen}
 
 
+def has_ended(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
 def check_gpu(t: Tui):
     """The GPU is seen to on its own, when OpenCode starts and with a model
-    just picked, whose description does not speak of the CPU."""
+    just picked, whose description does not speak of the CPU. By then the
+    server has ended: what is compiled while it runs is of no use to it."""
     at_start = t.warm_ups(1)
+    quiet = t.fake_log() == []
+    started_with(t)
+    server = int(next(line.split()[1] for line in t.fake_log() if line.startswith("serve ")))
+    t.keys("C-u")
     t.type("/voice model")
     t.keys("Enter")
     screen = t.wait_for(lambda s: "Dictation model" in s, 5, "the dialog")
@@ -826,11 +839,12 @@ def check_gpu(t: Tui):
     t.keys("Enter")
     t.wait_for(lambda s: "Model: large-v3-turbo-q5_0" in s, 5, "the choice")
     picked = t.warm_ups(2)
+    ended = has_ended(server)
     t.open()
     restarted = t.warm_ups(3)
     turbo = "large-v3-turbo-q5_0"
-    ok = listed and at_start == [""] and picked == ["", turbo] and restarted == ["", turbo, turbo]
-    return ok and t.fake_log() == [], {"listed": listed, "tried": restarted, "log": t.fake_log()}
+    ok = listed and quiet and ended and at_start == [""] and picked == ["", turbo] and restarted == ["", turbo, turbo]
+    return ok, {"listed": listed, "quiet": quiet, "ended": ended, "tried": restarted, "log": t.fake_log()}
 
 
 def check_previous_language(t: Tui):

@@ -36,6 +36,11 @@ terminal's reach, and does not wait for it. It tries the GPU with the model
 once; when there is nothing to try, it ends in some 0.2 s. `media-dictate`
 before 0.4.0 refuses the command, and nothing else happens.
 
+When the model changes, the server ends before that, unless it is at work.
+NVIDIA's driver keeps what a process has compiled for the GPU locked until it
+ends, so what `warm-up` compiles would be of no use to a server that is already
+running: it would compile it all again in the next dictation, for some 10 s.
+
 ## Space as the dictation key
 
 `/voice hold` (the default), `/voice tap` and `/voice off` choose what Space
@@ -203,7 +208,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `voice-dialog` | `/voice` asks; the choice survives a restart; `/voice nada` is refused |
 | `model-dialog` | `/voice model` lists the models; the one picked is used from the next dictation on, also after a restart. `default` goes back; `nada` is refused |
 | `model-old-server` | With a server from before 0.4.0, a model too slow for the live words is used without them |
-| `gpu` | The GPU is tried when OpenCode starts and with the model just picked, and starts no server. The dialog says which models use it, and calls none slow |
+| `gpu` | The GPU is tried when OpenCode starts, which starts no server, and with the model just picked, once the server that was running has ended. The dialog says which models use it, and calls none slow |
 | `previous-language` | Each `start` says the language of the last dictation that left no doubt, also to a server that has just replaced another |
 | `model-download` | One that is missing is downloaded only if the user agrees; dictation goes on with the one before, and changes when the download ends |
 | `model-download-fails` | The notice says why, and the model stays as it was |

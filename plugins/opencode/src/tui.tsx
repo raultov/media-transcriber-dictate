@@ -487,13 +487,23 @@ export default Plugin.define({
       return answer
     }
 
+    /**
+     * Has the model picked ready for the next dictation. The server ends first,
+     * unless it is at work: what the driver compiles for the GPU while it runs
+     * is of no use to it.
+     */
+    const prepareModel = async () => {
+      if (phase() === "idle") await server.end()
+      warmUp(options.binary, model())
+    }
+
     const useModel = (chosen: string, instead: string | undefined) => {
       picked = undefined
       const what = chosen === "" ? `${instead ?? "the one"} (from the settings)` : chosen
       setChoice((draft) => void (draft.model = chosen)).then(
         () => {
           toast(`Model: ${what}`, "success")
-          warmUp(options.binary, model())
+          void prepareModel()
         },
         (error: unknown) => toast(`The model could not be saved: ${String(error)}`, "error"),
       )
@@ -785,7 +795,7 @@ export default Plugin.define({
       wordsThere()?.keep()
       finish()
       context.renderer.keyInput.off("keypress", onOtherKey)
-      server.dispose()
+      void server.end()
       removeStatus()
       removeWords?.()
     }

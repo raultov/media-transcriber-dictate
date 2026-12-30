@@ -42,12 +42,16 @@ export class DictationServer {
     this.child?.stdin.write(`${JSON.stringify({ v: PROTOCOL, ...request })}\n`)
   }
 
-  /** Ends the server; the end of its stdin also closes the microphone. */
-  dispose(): void {
+  /** Ends the server, if it runs, and resolves once it has. The end of its stdin also closes the microphone. */
+  end(): Promise<void> {
     const child = this.child
     this.forget()
-    child?.stdin.end()
-    child?.kill()
+    return new Promise((resolve) => {
+      if (!child || child.exitCode !== null || child.signalCode !== null) return resolve()
+      child.once("exit", () => resolve())
+      child.stdin.end()
+      child.kill()
+    })
   }
 
   private forget(): void {
