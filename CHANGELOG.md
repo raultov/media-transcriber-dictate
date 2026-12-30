@@ -4,6 +4,22 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.2] - 2026-12-30
+
+### Fixed
+
+- **The first dictation with a model on the GPU showed no words while you
+  spoke**: the driver was still compiling what they need. `warm-up` compiles that
+  too now. With `large-v3-turbo-q5_0` on a GeForce RTX 4060 Ti it takes 5 s more,
+  in the background.
+- The text of a dictation started right as `warm-up` ended could take 10 s, as
+  the driver compiled everything again. NVIDIA's keeps what a process compiles
+  locked until it ends, and now `warm-up` waits for that before any dictation
+  uses the GPU.
+- `warm-up` gave a good GPU up for a day, and left dictations to the CPU, when
+  something else kept the machine so busy that compiling took over two minutes.
+  Now it gives as long to each part.
+
 ## [0.6.1] - 2026-12-30
 
 ### Added
