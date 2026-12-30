@@ -20,11 +20,16 @@ use crate::error::DictateError;
 /// domain: the sample of whisper.cpp.
 const CLIP: &[u8] = include_bytes!("../../assets/jfk.wav");
 pub const CLIP_SECS: u32 = 11;
+/// How much of it is heard for the first words of a dictation, in samples.
+const FIRST_WORDS: usize = 2 * SAMPLE_RATE as usize;
 /// What it says.
 pub const SAID: &str = "And so, my fellow Americans, ask not what your country can do for you, \
                         ask what you can do for your country.";
 /// A trial that goes on for longer than this has hung.
-const LONGEST: Duration = Duration::from_secs(300);
+const LONGEST: Duration = Duration::from_secs(600);
+/// How long to wait for its process once it is killed: one hung in the driver
+/// may never end.
+const ENDING: Duration = Duration::from_secs(5);
 
 /// What the trial tells as it goes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +44,9 @@ pub enum Step {
     Failed {
         why: String,
     },
+    /// One of the things a dictation does is ready on the GPU: the driver
+    /// compiles what each needs the first time.
+    Compiled,
     /// What the GPU heard in the clip, and how long it took once its
     /// programs were compiled.
     Gpu {
@@ -61,7 +69,7 @@ pub enum Missing {
     Gone,
 }
 
-/// A trial in progress. Dropping it ends its process.
+/// A trial in progress. Dropping it ends its process, and waits for that.
 pub struct Trial {
     process: Child,
     steps: Receiver<Step>,
@@ -98,8 +106,11 @@ fn listen(lines: impl BufRead, steps: &Sender<Step>) {
 
 impl Drop for Trial {
     fn drop(&mut self) {
-        // It is not waited for: one hung in the driver may not end.
         let _ = self.process.kill();
+        let until = Instant::now() + ENDING;
+        while matches!(self.process.try_wait(), Ok(None)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -160,11 +171,17 @@ pub fn run(model: &Path, out: &mut impl Write) -> Result<(), DictateError> {
     if let Some(why) = failure {
         return tell(out, &Step::Failed { why });
     }
-    // The driver compiles what each of them needs, the first time.
+    // All that a dictation does. Its words start with little speech, whose
+    // language is detected.
     transcribe(&mut engine, &model, &clip)?;
-    let words = PreviewOptions::new(english()?, media_transcriber_core::default_threads());
-    let audio = Pcm16kMono::try_new(clip.as_slice())?;
-    engine.preview(&model, audio, &words, &std::sync::Arc::default())?;
+    tell(out, &Step::Compiled)?;
+    let detect = Language::detect(&["en", "es"])?;
+    let words = PreviewOptions::new(detect, media_transcriber_core::default_threads());
+    for speech in [&clip[..FIRST_WORDS], &clip[..]] {
+        let speech = Pcm16kMono::try_new(speech)?;
+        engine.preview(&model, speech, &words, &std::sync::Arc::default())?;
+        tell(out, &Step::Compiled)?;
+    }
     let (secs, text) = transcribe(&mut engine, &model, &clip)?;
     drop(engine);
     tell(out, &Step::Gpu { secs, text })?;
@@ -233,6 +250,7 @@ mod tests {
             Step::Device {
                 name: "Radeon".into(),
             },
+            Step::Compiled,
             Step::Gpu {
                 secs: 0.25,
                 text: "one\ntwo".into(),
@@ -249,5 +267,19 @@ mod tests {
         let (sender, heard) = mpsc::channel();
         listen(out.as_slice(), &sender);
         assert_eq!(heard.try_iter().collect::<Vec<_>>(), steps);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_a_dropped_trial_has_ended() {
+        let process = Command::new("sleep").arg("60").spawn().unwrap();
+        let id = process.id().to_string();
+        let mut signal = Command::new("kill");
+        let signal = signal.args(["-0", &id]).stderr(Stdio::null());
+        let (_, steps) = mpsc::channel();
+        let trial = Trial { process, steps };
+        assert!(signal.status().unwrap().success());
+        drop(trial);
+        assert!(!signal.status().unwrap().success());
     }
 }

@@ -378,7 +378,10 @@ It transcribes 11 s of speech on each and keeps the faster one. So far, with
 
 It also warms the GPU up: the first time, the driver takes 5 to 10 s to compile
 what it needs, which the first dictation would wait for. After that, nothing
-has to be ready beforehand: the model is loaded while you speak.
+has to be ready beforehand: the model is loaded while you speak. Only NVIDIA's
+driver does it again, once for each model, for a second window that dictates
+while the first is still open: what one process has compiled, no other can read
+until it ends.
 
 `media-dictate doctor` says whether the GPU is used, and why. If it fails during
 a dictation, or something else has its memory, such as a local LLM, the CPU

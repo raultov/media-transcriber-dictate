@@ -25,8 +25,9 @@ mod trial;
 use trial::{CLIP_SECS, Missing, SAID, Step, Trial};
 pub use trial::{run as run_trial, start_in_background};
 
-/// The longest the GPU may take over each step of the trial. The programs
-/// are compiled in the first.
+/// The longest the GPU may take over each step of the trial. Compiling the
+/// programs of them all takes some 15 s with the largest model, and minutes
+/// while something else uses every core.
 const GPU_LIMIT: Duration = Duration::from_secs(120);
 /// The longest it may take to load the model on the CPU.
 const LOAD_LIMIT: Duration = Duration::from_secs(60);
@@ -197,6 +198,9 @@ impl Records {
         let known = self.read(model).filter(|_| !again);
         let trial = Trial::start(model)?;
         let verdict = judge(known.as_ref(), |limit| trial.next(limit));
+        // Before anyone knows: until its process ends, NVIDIA's driver keeps
+        // what it compiled locked, and a dictation would compile it all again.
+        drop(trial);
         self.write(model, &verdict)?;
         Ok(verdict)
     }
@@ -292,6 +296,7 @@ fn judge(
                 }
                 verdict.device = Some(name);
             }
+            Ok(Step::Compiled) => {}
             Ok(Step::Failed { why }) => return verdict.because(why),
             Ok(Step::Gpu { secs, text }) => {
                 if !is_what_was_said(&text) {

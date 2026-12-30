@@ -62,6 +62,19 @@ fn test_the_cpu_need_not_finish_to_lose() {
 }
 
 #[test]
+fn test_what_the_driver_compiles_is_timed_apart() {
+    let mut limits = Vec::new();
+    let steps = vec![device("Radeon"), Step::Compiled, Step::Compiled, gpu(3.0)];
+    let mut steps = steps.into_iter();
+    let verdict = judge(None, |limit| {
+        limits.push(limit);
+        steps.next().ok_or(Missing::Slow)
+    });
+    assert!(verdict.gpu);
+    assert_eq!(limits, [[GPU_LIMIT; 4].as_slice(), &[LOAD_LIMIT]].concat());
+}
+
+#[test]
 fn test_a_gpu_that_fails_is_not_used() {
     let wrong = Step::Gpu {
         secs: 0.01,
