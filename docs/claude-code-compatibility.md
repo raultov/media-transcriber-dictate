@@ -164,7 +164,7 @@ A held Space is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `model-question` | `/dictate model` lists the models; the one picked is used from the next dictation on, also after a restart. `default` goes back; `nada` is refused |
 | `model-old-server` | With a server from before 0.4.0 no words are asked for |
 | `gpu` | The GPU is tried when Claude Code starts and with the model just picked, and starts no server. The question calls no model slow |
-| `model-download` | One that is missing is downloaded only if the user agrees; dictation goes on with the one before, and changes when the download ends |
+| `model-download` | One that is missing is downloaded only if the user agrees; dictation goes on with the one before, and changes when the download ends, which a line in the conversation says and goes on saying |
 | `model-download-fails` | A message says why, and the model stays as it was |
 | `languages` | `/dictate languages` asks for them; Esc changes nothing. Named with the command, it does not ask; `any` goes back; `klingon` is refused |
 | `languages-suggested` | A message suggests it once two languages have been heard without a doubt, and never again, also after a restart |
