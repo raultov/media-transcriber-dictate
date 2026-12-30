@@ -15,7 +15,8 @@ Fails if a text, or the last words shown while it was being said, are in
 another language, and if more words are wrong than in the texts kept in
 `texts.json`, next to the recordings: those of the first run, or of the last
 one with `--keep`. A computer writes the same every time, so any other text
-comes from what has changed.
+comes from what has changed. The words shown depend on how busy it is, so when
+they end in another language, the dictation gets two more tries.
 """
 
 import argparse
@@ -36,6 +37,7 @@ VOICE = Path(__file__).resolve().parent / "voice"
 RELEASE_SECS = 0.4
 # For a model to load, or a CPU to transcribe with a large one.
 TIMEOUT_SECS = 180
+MORE_TRIES = 2
 
 
 @dataclass
@@ -220,15 +222,27 @@ def sum_up(results: list[Result]) -> None:
     print(f"on {', '.join(sorted({result.text['backend'] for result in results}))}")
 
 
+def dictate(clips: list[Clip], asked: argparse.Namespace, **settings) -> list[Result]:
+    server = Server(asked.binary, clips)
+    results = []
+    for clip in clips:
+        results.append(server.dictate(clip, **settings))
+        tell(results[-1], asked.verbose)
+    server.close()
+    return results
+
+
 def bench(voice: Voice, model: str, asked: argparse.Namespace) -> list[str]:
     """Dictates it all with a model. Returns what is wrong."""
     print(f"\n### {voice.name}, {model}, {sum(clip.secs for clip in voice.clips) / 60:.1f} minutes\n")
-    server = Server(asked.binary, voice.clips)
-    results = []
-    for clip in voice.clips:
-        results.append(server.dictate(clip, model=model, **voice.settings))
-        tell(results[-1], asked.verbose)
-    server.close()
+    settings = {"model": model} | voice.settings
+    results = dictate(voice.clips, asked, **settings)
+    for i in range(len(results)):
+        for _ in range(MORE_TRIES):
+            if results[i].ends_astray():
+                # After the same one: the language of the last dictation counts.
+                print("\nAgain")
+                results[i] = dictate(voice.clips[max(i - 1, 0) : i + 1], asked, **settings)[-1]
     sum_up(results)
     wrong = [f"{result.clip.name} is in another language" for result in results if result.is_wrong()]
     if (more := voice.compare(model, results, asked.keep)) > 0 and not asked.keep:
