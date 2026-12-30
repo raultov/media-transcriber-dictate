@@ -5,6 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the package uses [Semantic Versioning](https://semver.org/), apart from
 the `media-dictate` binary it runs.
 
+## [0.9.0] - 2026-12-30
+
+### Changed
+
+- **`/dictate` does everything, and `/voice` is gone**, as in the Claude Code
+  plugin: there, `/voice` is Claude Code's own voice mode. `/dictate hold`, `tap`
+  and `off` choose what Space does, `/dictate model` the model, and
+  `/dictate languages` the languages. What you had chosen stays.
+- `/dictate` alone still starts a dictation, but Enter has to be pressed twice:
+  OpenCode first completes the name of a command that takes words after it.
+- The question that `/voice` asked is in the palette, as **Hold or tap Space to
+  dictate**.
+
+### Fixed
+
+- With an NVIDIA GPU, the first dictation after choosing another model showed no
+  words while you spoke, and its text could take 10 s: the server that was running
+  compiled again what had just been compiled for the GPU. Now it ends first, and
+  the next dictation starts another.
+
 ## [0.8.1] - 2026-12-29
 
 ### Fixed
