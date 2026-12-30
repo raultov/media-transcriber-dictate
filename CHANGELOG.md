@@ -12,6 +12,15 @@ All notable changes to this crate are documented here. The format follows
   instead of the microphone. `voice-bench/`, in the repository, uses it to tell
   how a change, a model or another computer does with your own voice.
 
+### Changed
+
+- With the languages named and your mother tongue first, the text is less often
+  in another language because of your accent: what the model takes for a relative
+  of one of your languages, such as Slovak for Russian, counts for it. In 192
+  sentences of Russian by six people who grew up with Spanish, after a dictation
+  in Spanish, that goes from 12 % to 8 % with `base`, from 15 % to 10 % with
+  `small`, and from 6 % to 4 % with `large-v3-turbo-q5_0`.
+
 ### Fixed
 
 - **With an accent, the words shown while you speak often went on in another

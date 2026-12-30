@@ -277,11 +277,12 @@ Spanish, Arabic, Hindi, Korean, Chinese or Vietnamese reading English, and
 speakers of those languages. In pieces of 1.5 s it is harder: with the languages
 named, up to 10 % with `base` and 7 % with `small`.
 
-A language that has others close to it gains the most. Without naming any,
-Russian with a Spanish accent was taken for Ukrainian, Bulgarian or Polish in 3
-of 10 dictations after another language, and once named, in 1 or 2 of 100. It
-was spoken by synthetic voices. `large-v3-turbo-q5_0` makes fewer of these
-mistakes, but it also gains from it.
+A language that has others close to it gains the most, and an accent makes it
+harder. Six people who grew up with Spanish spoke 192 sentences of Russian:
+`base` took 26 % of them for another language, such as Slovak or Ukrainian. With
+the three languages named, right after a dictation in Spanish, that is 8 %, and
+4 % with `large-v3-turbo-q5_0`. A very strong accent is too much for any model:
+they took 4 of 10 sentences by a seventh one for another language.
 
 The words shown while you speak may start in another language, and change to
 yours once you have said a little more.
@@ -300,8 +301,8 @@ Spanish sentence are fine.
 
 The recordings are from [L2-ARCTIC](https://psi.engr.tamu.edu/l2-arctic-corpus/)
 (CC BY-NC 4.0), [FLEURS](https://huggingface.co/datasets/google/fleurs) and
-[MInDS-14](https://huggingface.co/datasets/PolyAI/minds14) (CC BY 4.0). None is
-in this repository.
+[MInDS-14](https://huggingface.co/datasets/PolyAI/minds14) (CC BY 4.0), and the
+Russian with an accent from public videos. None is in this repository.
 
 ## Models
 

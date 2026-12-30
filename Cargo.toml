@@ -40,7 +40,7 @@ vulkan = ["media-transcriber-core/vulkan"]
 metal = ["media-transcriber-core/metal"]
 
 [dependencies]
-media-transcriber-core = "0.2.3"
+media-transcriber-core = "0.2.4"
 clap = { version = "4.6.0", features = ["derive"] }
 # Microphone capture. On Linux it needs the ALSA headers (libasound2-dev).
 cpal = "0.18.2"
