@@ -79,10 +79,17 @@ export class Claude {
   readonly options: Record<string, unknown> = {}
   /** Another plugin keeps everything out of the prompt. */
   isClosed = false
-  /** What the user types right before the next text that the plugin writes gets to the prompt. */
-  crossing: string | undefined
-  private crossed: Promise<void> | undefined
-  /** What the prompt says it has, for a moment after an edit. */
+  /**
+   * What the user types, one thing after another, right before the next text
+   * that the plugin writes gets to the prompt, and before the one after it.
+   */
+  crossing: (readonly string[])[] = []
+  private crossed: Promise<unknown>[] = []
+  /** How long an edit that shows takes to get to the plugin, and what the plugin writes to get to the prompt. */
+  readonly lag = { edit: 0, fill: 0 }
+  /** The edits get to it one at a time. */
+  private edits: Promise<unknown> = Promise.resolve()
+  /** What the prompt says it has, for a moment after an answer that changes it. */
   private stale: Box | undefined
   private readonly $: Engine
   private readonly prompt: PromptEvents
@@ -143,16 +150,17 @@ export class Claude {
     })
     on("prompt.read", () => ({ value: { ...(this.stale ?? this.box) } }))
     on("prompt.fill", async (_, e) => {
-      const typed = this.crossing
-      this.crossing = undefined
-      if (typed !== undefined) {
-        this.crossed = this.type(typed)
+      const typed = this.crossing.shift()
+      if (typed) {
+        this.crossed.push(...typed.map((each) => this.type(each)))
         await new Promise<void>((resolve) => setTimeout(resolve, 2))
       }
+      if (this.lag.fill > 0) await new Promise<void>((resolve) => setTimeout(resolve, this.lag.fill))
       if (this.isClosed) return { isFilled: false }
       this.box = { text: e.text, cursor: e.cursor ?? e.text.length }
       this.stale = undefined
       this.decorations = e.decorations ?? []
+      void this.prompt.change({ ...this.box, origin: { kind: "plugin", name: "media-dictate" } })
       return { isFilled: true }
     })
     on("prompt.edit", (_, { text, start, end, inputText }) => splice(text, start, end, inputText))
@@ -231,8 +239,7 @@ export class Claude {
     for (const event of events) this.lines.push(`${JSON.stringify({ v: 1, ...event })}\n`)
     this.hear()
     await this.pass()
-    await this.crossed
-    this.crossed = undefined
+    while (this.crossed.length > 0) await Promise.all(this.crossed.splice(0))
   }
 
   /** `serve` ends. */
@@ -264,11 +271,15 @@ export class Claude {
     const expected = splice(text, start, end, inputText)
     this.box = expected
     const edit: PromptEditInput = { origin: { kind: "composer" }, text, cursor, start, end, inputText }
-    const answer = await this.prompt.edit(edit)
-    const other = difference(expected.text, answer.text)
-    if (answer.text !== expected.text) this.box = splice(this.box.text, other.start, other.end, other.inputText)
+    if (this.lag.edit > 0) await new Promise<void>((resolve) => setTimeout(resolve, this.lag.edit))
+    const answering = this.edits.then(() => this.prompt.edit(edit))
+    this.edits = answering
+    const answer = await answering
     this.decorations = answer.decorations ?? []
-    this.stale = expected
+    if (answer.text === expected.text) return
+    this.stale = this.box
+    const other = difference(expected.text, answer.text)
+    this.box = splice(this.box.text, other.start, other.end, other.inputText)
     await new Promise<void>((resolve) => setTimeout(resolve, 3))
     this.stale = undefined
   }

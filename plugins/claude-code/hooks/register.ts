@@ -27,6 +27,8 @@ import {
 } from "./dictation.ts"
 import { onOtherDraft } from "./prompt.ts"
 
+/** This plugin, as Claude Code calls it. */
+const NAME = "media-dictate"
 /** Why a prompt that got past Enter goes back to the box. */
 const NOT_YET = "you are still dictating"
 
@@ -66,8 +68,11 @@ export function register(on: On, options: PluginOptions): void {
 
   on("prompt.edit", ($, e, next) => onEdit($, e, next))
   on("prompt.change", ($, e, next) => {
-    if (e.origin.kind === "clear") onCleared($).catch(() => {})
-    else onOtherDraft(e)
+    const { origin } = e
+    // Before the draft that there was is forgotten.
+    if (origin.kind === "clear") onCleared($).catch(() => {})
+    // What it writes itself it knows already, and is told of at any time.
+    if (origin.kind !== "plugin" || origin.name !== NAME) onOtherDraft(e)
     return next(e)
   })
   // Enter that was read together with other keys, which no `ui.key` tells.

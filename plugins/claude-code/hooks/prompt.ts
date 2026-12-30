@@ -5,18 +5,20 @@
  *
  * The prompt can only be written whole, and it lives in another thread. So
  * this writes one thing at a time, and never while an edit of the user's is on
- * its way; if one still crosses with what is being written, it is made again.
+ * its way; if some still cross with what is being written, they are made again.
  */
 import type { EngineInterface, PromptEditInput, PromptEditResult, PromptFilled } from "claude-code"
-import { type Box, type Change, type Range, type Words, find, redo, withoutSpaces, write } from "./draft.ts"
+import { type Box, type Change, type Range, type Words, after, find, redo, withoutSpaces, write } from "./draft.ts"
 
 /** From 10 000 on, the prompt puts part of the draft away as «[...Truncated text #1]». */
 const LONGEST_DRAFT = 9_500
 /** How many dictations can be undone. */
 const MOST_UNDONE = 50
-/** How long an edit may take to show in the prompt, and how often to look. */
+/** How long an edit may take from the prompt to here, or the other way round, and how often to look. */
 const EDIT_MS = 50
 const EDIT_CHECK_MS = 5
+/** How many of the drafts it has written over an edit may still be of. */
+const MOST_REPLACED = 100
 /** And a draft that was sent, to come back when it is not let through. */
 const COMES_BACK_MS = 150
 /** How often to try again while something else has the keyboard, such as a question. */
@@ -24,16 +26,20 @@ const RETRY_MS = 300
 
 /** The words that may still change, in the draft they were last seen in. */
 let words: Words | undefined
-/** The draft as it was last seen, the words included. */
+/** The draft, the words included, as far as is known here. */
 let draft: Box = { text: "", cursor: 0 }
 /** What is being done with the words: the next thing waits for it. */
 let doing: Promise<unknown> = Promise.resolve()
 /** What the prompt has been asked to take, until it says whether it has. */
-let landing: { readonly change: Change; readonly filled: Promise<PromptFilled | undefined> } | undefined
+let landing: Promise<unknown> | undefined
 /** An edit of the user's that is on its way. */
 let editing: Promise<void> | undefined
-/** The draft that the last edit leaves, until it is seen in the prompt. */
-let expected: string | undefined
+/**
+ * The drafts that were written over since the user's last edit of the one there
+ * is, and where each had something else. Whatever the user was typing in them,
+ * and is told here later, the prompt has lost.
+ */
+let replaced: Words[] = []
 /**
  * How the words end, when the prompt does not take it from a plugin. That is
  * so while Claude Code asks something, also with a draft that the user has to
@@ -83,8 +89,8 @@ async function look($: EngineInterface): Promise<Box> {
     await editing
     const box = await $.prompt.read()
     if (editing) continue
-    if (expected === undefined || expected === box.text || waited >= EDIT_MS) {
-      expected = undefined
+    // What is only there, or only here, is an edit on its way.
+    if (box.text === draft.text || waited >= EDIT_MS) {
       draft = box
       return box
     }
@@ -93,14 +99,16 @@ async function look($: EngineInterface): Promise<Box> {
 }
 
 /** Writes the draft after `change`, with the words dimmed wherever they are in it. */
-async function fill($: EngineInterface, { text, cursor, ...change }: Box & Change): Promise<PromptFilled> {
+async function fill($: EngineInterface, { text, cursor, start, end }: Box & Change): Promise<PromptFilled> {
   const at = words && find(words, text)
+  const was = { text: draft.text, start, end }
   const filling = $.prompt.fill({ text, cursor, decorations: dimmed(at) })
-  const mine = { change, filled: filling.catch(() => undefined) }
+  const mine = filling.catch(() => {})
   landing = mine
   try {
     const filled = await filling
     if (filled.isFilled) {
+      if (filled.text !== was.text) replaced = [...replaced, was].slice(-MOST_REPLACED)
       draft = { text: filled.text, cursor: filled.cursor }
       if (at) words = { text: filled.text, ...at }
     }
@@ -267,8 +275,8 @@ export async function putBack($: EngineInterface, lost: Box): Promise<void> {
 
 /** The prompt has another draft, and not because of an edit: one from the history, for example. */
 export function onOtherDraft(box: Box): void {
-  expected = undefined
   draft = box
+  replaced = []
 }
 
 /** Whether there is nothing in the prompt. */
@@ -283,6 +291,16 @@ export async function undoDictation($: EngineInterface): Promise<boolean> {
   dictated.pop()
   const { text } = last.without
   return (await fill($, { ...last.without, start: 0, end: last.text.length, newEnd: text.length })).isFilled
+}
+
+/** Makes an edit again if it was of a draft that has been written over, unless it `isTaken`. */
+async function recover($: EngineInterface, e: PromptEditInput, isTaken: boolean): Promise<void> {
+  const lost = replaced.findLast(({ text }) => text === e.text)
+  if (!lost) return
+  // The next one may be of the draft that this one left there.
+  const text = after(e)
+  replaced = [...replaced.filter((old) => old !== lost), { ...lost, text, ...find(lost, text) }]
+  if (!isTaken) await fill($, redo(e, lost, draft.text))
 }
 
 /**
@@ -300,22 +318,20 @@ export async function onPromptEdit(
     done = resolve
   })
   try {
-    if (landing) {
-      const { change, filled } = landing
-      // The time a hook has does not run while it waits for a call of its own.
-      const [box] = await Promise.all([filled, $.prompt.read()])
-      if (box?.isFilled && box.text !== e.text) {
-        // It crossed with what was being written, and the prompt has lost it.
-        // Any other answer than the one it expects would be an edit too.
-        if (!isTaken) await fill($, redo(e, change, box.text))
-        return await next(e)
-      }
+    // The time a hook has does not run while it waits for a call of its own.
+    if (landing) await Promise.all([landing, $.prompt.read()])
+    if (replaced.length > 0 && draft.text !== e.text && draft.text !== after(e)) {
+      // It crossed with what was being written. If it was in the draft by then,
+      // it still is. Any other answer than the one that the prompt expects
+      // would be an edit too.
+      await recover($, e, isTaken)
+      return await next(e)
     }
+    replaced = []
     // The prompt shows what is typed before anyone answers.
     const typed = isTaken ? { text: e.text, cursor: e.cursor } : await next(e)
     const edited: PromptEditResult = bringIn(typed) ?? typed
     draft = edited
-    expected = edited.text
     const at = words && find(words, edited.text)
     if (!at) return edited
     words = { text: edited.text, ...at }

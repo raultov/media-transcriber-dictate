@@ -29,8 +29,9 @@ export interface Change extends Range {
   readonly newEnd: number
 }
 
-/** An edit of the user's: what goes in place of a piece of the draft. */
+/** An edit of the user's: what goes in place of a piece of a draft. */
 export interface Edit extends Range {
+  readonly text: string
   readonly inputText: string
 }
 
@@ -61,17 +62,21 @@ export function find({ text: was, start, end }: Words, text: string): Range | un
   return at !== -1 && at === text.lastIndexOf(said) ? { start: at, end: at + said.length } : undefined
 }
 
-/** `edit`, that was for the draft before `change`, made on `text`, which is the draft after it. */
-export function redo(edit: Edit, change: Change, text: string): Box & Change {
+/** The draft that `edit` leaves. */
+export const after = ({ text, start, end, inputText }: Edit): string => text.slice(0, start) + inputText + text.slice(end)
+
+/** `edit`, whose draft had something else in `hole`, made on `text`, which is the draft now. */
+export function redo(edit: Edit, hole: Range, text: string): Box & Change {
   const moved = (at: number): number => {
-    if (at < change.start || (at === change.start && at < change.end)) return at
-    // As far from the end of what was there as from the end of what is now.
-    return Math.max(change.start, change.newEnd - change.end + at)
+    if (at < hole.start || (at === hole.start && at < hole.end)) return at
+    // As far from the end as it was.
+    return Math.max(hole.start, at + text.length - edit.text.length)
   }
+  const { inputText } = edit
   const start = moved(edit.start)
   const end = Math.max(start, moved(edit.end))
-  const newEnd = start + edit.inputText.length
-  return { text: text.slice(0, start) + edit.inputText + text.slice(end), cursor: newEnd, start, end, newEnd }
+  const newEnd = start + inputText.length
+  return { text: after({ text, start, end, inputText }), cursor: newEnd, start, end, newEnd }
 }
 
 /** Takes up to `count` spaces out of what is before the cursor. */

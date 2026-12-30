@@ -66,7 +66,7 @@ describe("redo", () => {
   }
   const typing = (what: string, after: string) => (text: string) => {
     const at = text.indexOf(after) + after.length
-    return { start: at, end: at, inputText: what }
+    return { text, start: at, end: at, inputText: what }
   }
 
   test("what is typed goes where it was going, before or after the words", () => {
@@ -79,7 +79,7 @@ describe("redo", () => {
   test("what is deleted, too", () => {
     const erasing = (what: string) => (text: string) => {
       const start = text.lastIndexOf(what)
-      return { start, end: start + what.length, inputText: "" }
+      return { text, start, end: start + what.length, inputText: "" }
     }
     expect(redone("Revisa [la ONU] hoy", "la ONU tiene", erasing(" hoy"))).toBe("Revisa la ONU tiene|")
     expect(redone("Revisa [la ONU] hoy", "la", erasing("isa"))).toBe("Rev| la hoy")

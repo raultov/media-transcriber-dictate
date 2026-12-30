@@ -68,7 +68,8 @@ keeps what they do:
 | What happens | What the plugin does |
 |---|---|
 | The user types around the words | Finds the words again, and leaves the rest as it is |
-| An edit crosses with a `fill`, and is lost | Makes it again on the new draft |
+| Edits cross with a `fill`, and are lost | Makes them again on the new draft, one after another |
+| An edit shows in the prompt before the plugin is told of it | Waits for it, up to 50 ms; after that it writes the edit with the words, and does not make it again |
 | The user changes the words | Leaves them alone, also when the final text comes, and says so |
 | A question of Claude's is on screen | See below |
 | Ctrl+C empties the prompt, which no plugin can prevent | Puts the draft back, without the words, and cancels the dictation |
@@ -188,6 +189,7 @@ prompt that behaves as the real one.
 |---|---|---|---|---|
 | 2026-12-29 | 2.1.358 and 2.1.352 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.1.0, installed from a copy of this repository's marketplace, with `media-dictate` 0.6.0 on an RTX 4060 Ti: 71 of 71 checks pass on each, no prompt sent but those of the 8 checks that send one, 0 servers left |
 | 2026-12-30 | 2.1.358 and 2.1.352 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.1.2, installed as above, with `media-dictate` 0.6.1 on an RTX 4060 Ti: 71 of 71 checks pass on 2.1.352. On 2.1.358, 70: `live-words-typing-fast` lost a letter while the machine was overloaded, and passed 20 times in a row after that. Versions 0.1.0 and 0.1.1 have the same fault |
+| 2026-12-30 | 2.1.358 and 2.1.352 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | The plugin after 0.1.2, not released, which makes again every key that crosses with the words, with the published `media-dictate` 0.6.1: 71 of 71 checks pass on both. At 140 keys a second on two cores, `live-words-typing-fast` passes 15 of 15 times, and 4 of 10 with 0.1.2 |
 
 ## Known limitations
 
@@ -200,5 +202,10 @@ prompt that behaves as the real one.
   server finishes the work before it transcribes the next one.
 - **An organization may only allow its own mods.** Then the plugin installs, but
   only `/media-dictate:setup` is there, which says so.
+- **Claude Code tells of the edits that wait for an answer as one,** and what the
+  plugin has written meanwhile goes in it as if it were typed. So a key may
+  still be lost or written twice, but only at a speed that nobody types at: 75
+  keys a second, with three Claude Code on one core. At 13 a second none is,
+  with two on one core.
 - **Not checked yet:** macOS and Windows, and Claude Code's own voice mode turned
   on, which needs a claude.ai account.

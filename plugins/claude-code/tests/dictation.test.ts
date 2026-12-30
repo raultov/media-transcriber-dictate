@@ -87,20 +87,82 @@ describe("the user goes on typing meanwhile", () => {
     await claude.dictate()
     await claude.serve(partial("la ONU"))
     await claude.type(" y")
-    claude.crossing = " dime"
+    claude.crossing = [[" dime"]]
     await claude.serve(partial("la ONU tiene intención"))
     expect(claude.box).toEqual({ text: "Revisa la ONU tiene intención y dime", cursor: 36 })
-    claude.crossing = "!"
+    claude.crossing = [["!"]]
     await claude.serve(final("La ONU."))
     expect(claude.box.text).toBe("Revisa La ONU. y dime!")
+  })
+
+  test("nor are several, whether they cross with the words or with the first of them", async ($, on) => {
+    const claude = new Claude($, on)
+    await claude.type("Revisa")
+    await claude.dictate()
+    await claude.serve(partial("la ONU"))
+    await claude.type(" y, por favor")
+    claude.crossing = [[" d", "i"], ["m"], ["e", "."]]
+    await claude.serve(partial("la ONU tiene intención"))
+    expect(claude.box).toEqual({ text: "Revisa la ONU tiene intención y, por favor dime.", cursor: 48 })
+    // In the middle of the draft, too: right before the words, and after them.
+    await claude.type("", 6)
+    claude.crossing = [[",", " ya"], [":"]]
+    await claude.serve(partial("la ONU"))
+    expect(claude.box.text).toBe("Revisa, ya: la ONU y, por favor dime.")
+    await claude.type(" sí", 18)
+    claude.crossing = [[","], [" ¡ya", "!"]]
+    await claude.serve(final("La ONU."))
+    expect(claude.box.text).toBe("Revisa, ya: La ONU. sí, ¡ya! y, por favor dime.")
+  })
+
+  test("nor is one that the prompt shows long before the plugin knows of it", async ($, on) => {
+    const claude = new Claude($, on)
+    await claude.dictate()
+    await claude.serve(partial("la ONU"))
+    // Soon enough to wait for it, and not.
+    for (const lag of [20, 300]) {
+      Object.assign(claude.lag, { edit: lag, fill: 20 })
+      const typed = claude.type("!")
+      await claude.serve(partial(`la ONU tiene ${lag}`))
+      await claude.pass(80)
+      await typed
+    }
+    expect(claude.box.text).toBe("la ONU tiene 300!!")
+    // With the same words again, there is nothing to write.
+    const typed = claude.type("?")
+    await claude.serve(partial("la ONU tiene 300"))
+    await claude.pass(80)
+    await typed
+    expect(claude.dimmed).toBe("la ONU tiene 300")
+    await claude.serve(final("La ONU"))
+    await claude.pass(80)
+    expect(claude.box.text).toBe("La ONU!!?")
+  })
+
+  test("another plugin may change what is typed", async ($, on) => {
+    const claude = new Claude($, on)
+    await claude.dictate()
+    await claude.serve(partial("la ONU"))
+    await claude.type(" xq")
+    claude.box = { text: "la ONU porque", cursor: 13 }
+    await claude.type(" sí")
+    expect(claude.dimmed).toBe("la ONU")
+    await claude.serve(final("La ONU"))
+    expect(claude.box.text).toBe("La ONU porque sí")
   })
 
   test("another draft, as one from the history, is not touched", async ($, on) => {
     const claude = new Claude($, on)
     await claude.dictate()
     await claude.serve(partial("la ONU"))
+    // Nor by what was being typed in the one before.
+    claude.crossing = [["!"]]
+    claude.lag.edit = 40
+    const crossed = claude.serve(partial("la ONU tiene"))
+    await claude.pass(20)
     await claude.change("history", "lo de ayer")
-    await claude.serve(partial("la ONU tiene"), final("La ONU tiene"))
+    await crossed
+    await claude.serve(partial("la ONU tiene intención"), final("La ONU tiene"))
     expect(claude.box.text).toBe("lo de ayer")
   })
 })
@@ -198,7 +260,7 @@ describe("Space", () => {
     const claude = new Claude($, on)
     await claude.hold(5)
     await claude.serve({ type: "recording", id: "d1", device: "test" })
-    claude.crossing = "   "
+    claude.crossing = [["   "]]
     await claude.serve(partial("la ONU tiene"))
     expect(claude.box.text).toBe("la ONU tiene")
   })

@@ -5,6 +5,13 @@ here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/
 and the plugin uses [Semantic Versioning](https://semver.org/), apart from the
 `media-dictate` binary it runs.
 
+## [Unreleased]
+
+### Fixed
+
+- Typing while you dictate, on a very busy computer, no key is lost or written
+  twice when several are pressed just as the words change.
+
 ## [0.1.2] - 2026-12-30
 
 ### Fixed
