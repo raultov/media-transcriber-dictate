@@ -188,7 +188,7 @@ describe("setup", () => {
       assert.equal(await main([...argv], machine.deps), 0)
       assert.deepEqual(changes(machine.ran), [])
       assert.equal(machine.asked.length, asked)
-      assert.match(machine.lines.join("\n"), /\/voice languages/)
+      assert.match(machine.lines.join("\n"), /\/dictate languages/)
     }
   })
 

@@ -4,7 +4,7 @@
  * `media-dictate`. Nothing is sent: the text lands in the draft and the user
  * presses Enter.
  *
- * Holding Space records, or tapping it, as `/voice` says, or another key the
+ * Holding Space records, or tapping it, as `/dictate` says, or another key the
  * user chose; a shortcut starts and stops too. The plugin talks to
  * `media-dictate serve`, started the first time the user dictates. The
  * microphone only opens on `start`, and the footer shows «● REC» once it
@@ -49,7 +49,7 @@ interface VoiceChoice {
   readonly description: string
 }
 
-/** What `/voice` offers for the dictation key called `name`. */
+/** What the dictation key called `name` may do. */
 const voiceModes = (name: string, quiet: boolean): readonly VoiceChoice[] => [
   { value: "hold", title: `Hold ${name}`, description: "speak while you hold it, release to insert" },
   {
@@ -279,7 +279,7 @@ export default Plugin.define({
       await setSpoken((draft) => void (draft.told = true))
       if (chosen.length > 0) return
       const names = namesOf(codes, known)
-      toast(`You dictate in ${names}: name them with /voice languages and they will be told apart better`, "info", 10_000)
+      toast(`You dictate in ${names}: name them with /dictate languages and they will be told apart better`, "info", 10_000)
     }
 
     /** A dictation was in this language, without a doubt. */
@@ -475,8 +475,8 @@ export default Plugin.define({
     const setVoiceMode = (mode: VoiceMode) => {
       const chosen = modes.find((m) => m.value === mode)
       setVoice((draft) => void (draft.mode = mode)).then(
-        () => toast(`Voice: ${chosen?.title.charAt(0).toLowerCase()}${chosen?.title.slice(1)} (${chosen?.description})`, "success"),
-        (error: unknown) => toast(`The voice mode could not be saved: ${String(error)}`, "error"),
+        () => toast(`${chosen?.title}: ${chosen?.description}`, "success"),
+        (error: unknown) => toast(`The dictation mode could not be saved: ${String(error)}`, "error"),
       )
     }
 
@@ -536,7 +536,7 @@ export default Plugin.define({
       return false
     }
 
-    /** `/voice model`, with a name, `default`, or nothing to be asked. */
+    /** `/dictate model`, with a name, `default`, or nothing to be asked. */
     const chooseModel = async (asked = "") => {
       const models = await listModels(options.binary).catch((error: unknown) => {
         toast(startFailure(options.binary, error), "error")
@@ -599,7 +599,7 @@ export default Plugin.define({
       }
     }
 
-    /** `/voice languages`, with them, the mother tongue first, with `any`, or with nothing to be asked. */
+    /** `/dictate languages`, with them, the mother tongue first, with `any`, or with nothing to be asked. */
     const chooseLanguages = async (asked = "") => {
       if (options.language !== undefined) {
         toast(`The "language" option of the plugin says ${options.language}: change it there`, "error")
@@ -615,23 +615,18 @@ export default Plugin.define({
       }
     }
 
-    /**
-     * `/voice hold`, `tap` or `off`; alone, or from the palette, it asks.
-     * `/voice model` and `/voice languages` are about those instead.
-     */
-    const chooseVoiceMode = async (input = "") => {
+    /** `/dictate`: alone it dictates, as the shortcut does, and with a word after it changes how. */
+    const dictate = (input = ""): void | Promise<void> => {
       const asked = input.trim().toLowerCase()
       const [first, ...rest] = asked.split(/\s+/)
-      if (first === "model") return chooseModel(rest.join(" "))
-      if (first === "languages" || first === "language") return chooseLanguages(rest.join(" "))
-      if (isVoiceMode(asked)) {
-        setVoiceMode(asked)
-        return
-      }
-      if (asked !== "") {
-        toast(`/voice ${asked} does not exist: use hold, tap, off, model or languages`, "error")
-        return
-      }
+      if (asked === "") toggle("shortcut")
+      else if (first === "model") return chooseModel(rest.join(" "))
+      else if (first === "languages" || first === "language") return chooseLanguages(rest.join(" "))
+      else if (isVoiceMode(asked)) setVoiceMode(asked)
+      else toast(`/dictate ${asked} does not exist: use hold, tap, off, model or languages`, "error")
+    }
+
+    const chooseVoiceMode = async () => {
       const mode = await ask<VoiceMode>({
         title: `Dictate with ${name}`,
         options: modes,
@@ -649,15 +644,14 @@ export default Plugin.define({
           group: "Dictation",
           bind: options.bind,
           palette: true,
-          slash: { name: "dictate" },
-          run: () => toggle("shortcut"),
+          slash: { name: "dictate", arguments: true },
+          run: dictate,
         },
         {
-          id: "media-dictate.voice",
-          title: `Voice mode: dictate with ${name}`,
+          id: "media-dictate.mode",
+          title: `Hold or tap ${name} to dictate`,
           group: "Dictation",
           palette: true,
-          slash: { name: "voice", arguments: true },
           run: chooseVoiceMode,
         },
         {

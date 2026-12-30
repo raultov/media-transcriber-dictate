@@ -79,7 +79,7 @@ terminal-only plugin also stays active against a remote server. If
 | Option | Default | Meaning |
 |---|---|---|
 | `binary` | found as above | The binary |
-| `key` | `space` | The key to hold, or to tap with `/voice tap`: Space or a function key, also with modifiers, such as `f8` or `ctrl+f8` |
+| `key` | `space` | The key to hold, or to tap with `/dictate tap`: Space or a function key, also with modifiers, such as `f8` or `ctrl+f8` |
 | `bind` | `<leader>d` | A shortcut that starts and stops dictation, besides that key |
 | `language`, `model`, `device` | media-dictate's settings | Override `~/.config/media-transcriber-dictate/config.toml` for OpenCode only |
 
@@ -92,20 +92,20 @@ and nothing is sent until you press Enter. A short press still types a space.
 | Key | Action |
 |---|---|
 | Hold Space | Record while it is held; insert when it is released |
-| `<leader>d` (`Ctrl+X`, `D`), palette **Dictate**, or `/dictate` on an empty prompt | Start recording |
+| `<leader>d` (`Ctrl+X`, `D`), palette **Dictate**, or `/dictate` and Enter twice, on an empty prompt | Start recording |
 | `<leader>d` or Enter while recording | Stop and insert |
 | Esc while recording or transcribing | Cancel, and leave the draft as it was |
 
-`/voice` chooses what Space does, as in Claude Code, and remembers it:
+`/dictate` also chooses what Space does, as in Claude Code, and remembers it:
 
 | Command | Space |
 |---|---|
-| `/voice hold` | Dictates while it is held. The default |
-| `/voice tap` | On an empty prompt, one tap starts and another stops, with no wait to start. With text in the prompt, hold it |
-| `/voice off` | Only types spaces |
-| `/voice` | Asks which of them |
+| `/dictate hold` | Dictates while it is held. The default |
+| `/dictate tap` | On an empty prompt, one tap starts and another stops, with no wait to start. With text in the prompt, hold it |
+| `/dictate off` | Only types spaces |
 
-`/voice model` chooses the [model](#the-model), and `/voice languages` the
+**Hold or tap Space to dictate** in the palette asks which of them.
+`/dictate model` chooses the [model](#the-model), and `/dictate languages` the
 [languages](#languages) you dictate in.
 
 A held key is told by the system's key repeat, so recording starts about
@@ -144,11 +144,11 @@ ones, which show in the footer.
 
 ### The model
 
-`/voice model`, or **Dictation model** in the palette, lists the Whisper
+`/dictate model`, or **Dictation model** in the palette, lists the Whisper
 models and changes to the one you pick from the next dictation on. One that is
 not installed is downloaded if you agree, and you can go on dictating
 meanwhile. The choice is remembered on this machine, and goes before the
-settings of `media-dictate`; **Default** goes back to them. `/voice model
+settings of `media-dictate`; **Default** goes back to them. `/dictate model
 small` changes without asking.
 
 On the CPU, `base` is the fastest. `small` takes about three times as long and
@@ -166,7 +166,7 @@ CPU, and there is nothing to set. The plugin gets it ready beforehand: a few
 seconds after OpenCode starts, and when you choose a model, it has
 `media-dictate` try the model on the GPU, in the background. That takes about
 10 s, once for each model; until it is done, you dictate on the CPU.
-`/voice model` says which models use the GPU, and `media-dictate doctor`, why.
+`/dictate model` says which models use the GPU, and `media-dictate doctor`, why.
 [GPU](https://github.com/raultov/media-transcriber-dictate#gpu) in the main
 README has the rest.
 
@@ -174,7 +174,7 @@ README has the rest.
 
 The `key` option changes it, for instance to `f8`; Space then only types
 spaces. A function key types nothing, so it records as soon as it is pressed,
-with no half-second wait, and `/voice tap` works with text in the prompt too.
+with no half-second wait, and `/dictate tap` works with text in the prompt too.
 Released at once, it still records for a bit over a second.
 
 Pick one your terminal and desktop do not use: many terminals take F1, F10
@@ -184,15 +184,15 @@ or F11. Other keys are refused, because they would type while they are held.
 
 The language is detected in each dictation, and the notice says which one it
 heard. If you dictate in a few, or in one that is not your mother tongue, name
-them once with `/voice languages`, or **Dictation languages** in the palette. It
+them once with `/dictate languages`, or **Dictation languages** in the palette. It
 asks for your mother tongue first and then for the others, and no other will be
 considered:
 
 | Command | Languages |
 |---|---|
-| `/voice languages` | Asks for them, one at a time |
-| `/voice languages es en ru` | These, by code or by name in English, your mother tongue first |
-| `/voice languages any` | Any of those Whisper knows |
+| `/dictate languages` | Asks for them, one at a time |
+| `/dictate languages es en ru` | These, by code or by name in English, your mother tongue first |
+| `/dictate languages any` | Any of those Whisper knows |
 
 Without them, the first dictation after changing the language often comes out
 in another one: your accent sounds like your mother tongue, and similar

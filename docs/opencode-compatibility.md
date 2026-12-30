@@ -30,7 +30,7 @@ the server's stdin closes, and it closes the microphone and exits too. Two
 OpenCode sessions each run their own server; under PipeWire both can record
 from the same microphone at once.
 
-Three seconds after OpenCode starts, and after `/voice model` changes the
+Three seconds after OpenCode starts, and after `/dictate model` changes the
 model, the plugin runs `media-dictate warm-up` on its own, out of the
 terminal's reach, and does not wait for it. It tries the GPU with the model
 once; when there is nothing to try, it ends in some 0.2 s. `media-dictate`
@@ -43,12 +43,13 @@ running: it would compile it all again in the next dictation, for some 10 s.
 
 ## Space as the dictation key
 
-`/voice hold` (the default), `/voice tap` and `/voice off` choose what Space
-does, and `/voice` alone asks. The choice is kept in the plugin's storage,
-which OpenCode shares between its windows and sessions, and so is the model
-that `/voice model` chooses: the plugin sends its name in every `start`. The
-languages of `/voice languages` are kept in the settings of `media-dictate`, by
-its `languages` command, and the server reads them in every `start`.
+`/dictate hold` (the default), `/dictate tap` and `/dictate off` choose what
+Space does, and **Hold or tap Space to dictate** in the palette asks. The choice
+is kept in the plugin's storage, which OpenCode shares between its windows and
+sessions, and so is the model that `/dictate model` chooses: the plugin sends its
+name in every `start`. The languages of `/dictate languages` are kept in the
+settings of `media-dictate`, by its `languages` command, and the server reads
+them in every `start`.
 
 A terminal does not say that a key was released. The kitty keyboard protocol
 can, but OpenCode only asks it to disambiguate keys (`CSI > 5 u`), so a held
@@ -133,10 +134,13 @@ the end of the draft, expanded collapsed pastes and made the screen blink.
 
 ## Using it
 
-Hold Space, wait for `● REC`, speak and release it. With `/voice tap`, a tap
+Hold Space, wait for `● REC`, speak and release it. With `/dictate tap`, a tap
 on an empty prompt starts and another stops. `<leader>d` (`Ctrl+X`, `D`),
 the palette entry **Dictate** and, on an empty prompt, `/dictate` also start;
 `<leader>d` or Enter stop. Esc cancels, and leaves the draft as it was.
+
+`/dictate` takes Enter twice: a command that takes words after it is only
+completed by the first one.
 
 While dictating, the plugin pushes its own input mode, so Enter and Esc reach
 it instead of submitting the draft or interrupting the session. Typing still
@@ -184,7 +188,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `bang-while-recording` | `!ls` typed while recording: stays literal in a normal prompt |
 | `file-mention` | `Lee @notas.md`: the mention is kept as text, text appended |
 | `slash-start` | Draft `/foo bar`: `/foo bar Prueba de dictado` |
-| `slash-command` | `/dictate` is listed, starts recording and leaves the prompt empty |
+| `slash-command` | `/dictate` is listed, starts recording with Enter twice and leaves the prompt empty |
 | `collapsed-paste-kept` | A collapsed `[Pasted ~40 lines]` stays collapsed, text after it; once sent, the message has the 40 lines and the text |
 | `image-kept` | An attached `[Image 1]` stays; once sent, the message has the image and the text |
 | `hold-space` | `Revisa`, Space held, released: `Revisa Prueba de dictado`, with no space of the held key left. The footer's hint goes away |
@@ -196,23 +200,23 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | `hold-under-dialog` | A dialog opens while Space is held: its input gets no space, and the text goes into the prompt |
 | `hold-elsewhere` | Space held in the palette and in shell mode: only spaces, no server started |
 | `space-types` | Spaces typed, repeated quickly and pasted, with and without bracketed paste: only spaces, no server started |
-| `tap-mode` | `/voice tap`: a tap starts, another inserts; with text, a tap types a space and a hold dictates |
+| `tap-mode` | `/dictate tap`: a tap starts, another inserts; with text, a tap types a space and a hold dictates |
 | `tap-long-press` | A tap that lasts over a second is still one tap, and types nothing |
 | `key-hold` | `key: "f8"`: F8 starts before it repeats and inserts when it is released; a held Space types spaces |
 | `key-with-modifier` | `key: "ctrl+f8"`: the same |
 | `key-short` | F8 pressed and released at once: ends on its own, and the text is inserted |
-| `key-tap` | `/voice tap` with F8: a tap starts with text in the prompt, another inserts |
-| `key-elsewhere` | F8 in a dialog, in shell mode and with `/voice off`: no server started; shell mode says why, once |
+| `key-tap` | `/dictate tap` with F8: a tap starts with text in the prompt, another inserts |
+| `key-elsewhere` | F8 in a dialog, in shell mode and with `/dictate off`: no server started; shell mode says why, once |
 | `key-invalid` | `key: "g"`: refused with a message, and Space dictates |
-| `voice-off` | `/voice off`: a held Space types spaces; `<leader>d` still dictates |
-| `voice-dialog` | `/voice` asks; the choice survives a restart; `/voice nada` is refused |
-| `model-dialog` | `/voice model` lists the models; the one picked is used from the next dictation on, also after a restart. `default` goes back; `nada` is refused |
+| `mode-off` | `/dictate off`: a held Space types spaces; `<leader>d` still dictates |
+| `mode-dialog` | The palette asks; the choice survives a restart; `/dictate nada` is refused |
+| `model-dialog` | `/dictate model` lists the models; the one picked is used from the next dictation on, also after a restart. `default` goes back; `nada` is refused |
 | `model-old-server` | With a server from before 0.4.0, a model too slow for the live words is used without them |
 | `gpu` | The GPU is tried when OpenCode starts, which starts no server, and with the model just picked, once the server that was running has ended. The dialog says which models use it, and calls none slow |
 | `previous-language` | Each `start` says the language of the last dictation that left no doubt, also to a server that has just replaced another |
 | `model-download` | One that is missing is downloaded only if the user agrees; dictation goes on with the one before, and changes when the download ends |
 | `model-download-fails` | The notice says why, and the model stays as it was |
-| `languages-dialog` | `/voice languages` asks for them one at a time, from those there were; Esc changes nothing. Named with the command, it does not ask; `any` goes back; `klingon` is refused |
+| `languages-dialog` | `/dictate languages` asks for them one at a time, from those there were; Esc changes nothing. Named with the command, it does not ask; `any` goes back; `klingon` is refused |
 | `languages-suggested` | The notice suggests it once two languages have been heard without a doubt, and never again, also after a restart |
 | `languages-old-binary` | With `media-dictate` before 0.5.0 there is no such notice, and the command says to update it |
 | `languages-option` | With the `language` option, the command says it goes before |
@@ -262,6 +266,7 @@ is sent as a terminal does: once, and after 500 ms every 30 ms.
 | 2026-12-28 | 2.6.7 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.8.0, packed npm tarball, with `media-dictate` 0.6.0 on an RTX 4060 Ti: 68 of 68 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 | 2026-12-29 | 2.7.0 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.8.1, as published, with `media-dictate` 0.6.0 on an RTX 4060 Ti: 69 of 69 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 | 2026-12-30 | 2.7.0 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.8.1, unchanged, with the published `media-dictate` 0.6.1 on an RTX 4060 Ti: the 5 checks that use the real program pass |
+| 2026-12-30 | 2.7.0 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.9.0, packed npm tarball, with `media-dictate` 0.6.2 on an RTX 4060 Ti: 69 of 69 checks pass, no message sent but those of the 3 checks that send one, 0 servers left |
 
 Holding and tapping Space was also checked in two real terminals on a
 virtual X screen, with the X server's own key repeat (500 ms, then every
@@ -273,7 +278,7 @@ Terminator, starts 0.03 s after pressing it.
 ## Known limitations
 
 - **A hold needs the system's key repeat.** With it turned off, or slower
-  than one every 120 ms, use `/voice tap` or `<leader>d`.
+  than one every 120 ms, use `/dictate tap` or `<leader>d`.
 - **Cancelling a transcription does not stop it:** the result is dropped,
   but the server finishes the work before it transcribes the next one.
 - **Not checked yet:** whether a file mention still attaches the file once

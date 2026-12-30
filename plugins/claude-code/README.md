@@ -32,8 +32,8 @@ Claude looks for `media-dictate` and installs it if it is missing, downloads the
 `base` Whisper model if there is none, and asks which [languages](#languages)
 you dictate in. It shows each step and asks before it. If you already dictate in
 OpenCode, everything is there: both use the same program, models and languages.
-Only a model picked with `/voice model` has to be picked here too, with
-`/dictate model`.
+Only a model picked there with `/dictate model` has to be picked here too, with
+the same command.
 
 **Turn Claude Code's own voice mode off with `/voice off`** if you have it on. It
 uses Space too; or give this plugin [another key](#another-key-than-space).

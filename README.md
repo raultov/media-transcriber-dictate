@@ -259,8 +259,8 @@ media-dictate languages              # those there are now
 media-dictate languages any          # back to any language
 ```
 
-It counts from the next dictation on, in every program. In OpenCode,
-`/voice languages` does the same, and in Claude Code, `/dictate languages`.
+It counts from the next dictation on, in every program. In OpenCode and in
+Claude Code, `/dictate languages` does the same.
 
 Your mother tongue goes first because your accent sounds like it. Whisper may
 take another language for it, above all in the first dictation after a change,
@@ -312,9 +312,8 @@ media-dictate models list --verify     # also checks every SHA-256
 media-dictate models download small    # base, small, medium, large-v3-turbo-q5_0, vad
 ```
 
-`base` is the default. In OpenCode, `/voice model` changes it, and in Claude
-Code, `/dictate model`; elsewhere, the `model` [setting](#settings) does. What to
-expect of each:
+`base` is the default. In OpenCode and in Claude Code, `/dictate model` changes
+it; elsewhere, the `model` [setting](#settings) does. What to expect of each:
 
 | Model | Wait after you stop | Wrong words in Spanish | in English | in Russian |
 |---|---|---|---|---|
@@ -462,8 +461,8 @@ opencode plugin add @raultov/opencode-media-dictate   # or: npx @raultov/opencod
 With the plugin ([`plugins/opencode`](plugins/opencode)), hold Space in
 OpenCode's prompt, speak once the footer shows `● REC`, and release it. The
 words appear in the prompt as you say them, and when you stop, the final text
-takes their place; nothing is sent. `/voice tap` changes it to one tap to start
-and another to stop, and `/voice off` leaves only the shortcut, `<leader>d`. The
+takes their place; nothing is sent. `/dictate tap` changes it to one tap to start
+and another to stop, and `/dictate off` leaves only the shortcut, `<leader>d`. The
 plugin's [`key` option](plugins/opencode/README.md#options) changes Space for a
 function key. Esc cancels. The plugin runs `media-dictate serve`, which keeps
 the model loaded between dictations and speaks the JSON-lines protocol in

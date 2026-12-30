@@ -270,7 +270,7 @@ async function ensureLanguages(yes, deps) {
     if (valid && deps.run(binary, ["languages", ...wanted]).code === 0) return
     if (!valid) deps.out("Use codes such as es, or names in English such as spanish.")
   }
-  deps.out("Any language will be detected. If you dictate in a few, name them: /voice languages in OpenCode.")
+  deps.out("Any language will be detected. If you dictate in a few, name them: /dictate languages in OpenCode.")
 }
 
 /**

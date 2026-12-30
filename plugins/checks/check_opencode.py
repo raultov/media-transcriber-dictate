@@ -30,6 +30,7 @@ checks, which are skipped without them. Linux and macOS only.
 
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -69,6 +70,11 @@ export default { id: "check-dialog", setup(context) {
 """
 
 
+def now_in(mode: str, screen: str) -> bool:
+    """Whether a notice says that it dictates in `mode` now, such as «Tap F8: one tap…»."""
+    return re.search(rf"\b{mode.capitalize()}( \w+)?: ", screen) is not None
+
+
 class Tui(Terminal):
     """One isolated OpenCode TUI in a tmux session."""
 
@@ -105,10 +111,10 @@ class Tui(Terminal):
             # after the TUI shows.
             time.sleep(2)
 
-    def voice(self, mode: str) -> None:
-        self.type(f"/voice {mode}")
+    def mode(self, mode: str) -> None:
+        self.type(f"/dictate {mode}")
         self.keys("Enter")
-        self.wait_for(lambda s: "Voice:" in s, 5, "the voice mode")
+        self.wait_for(lambda s: now_in(mode, s), 5, "the mode")
 
     def dictate_start(self, timeout: float = 10) -> None:
         self.keys("C-x", "d")
@@ -286,7 +292,8 @@ def check_slash_start(t: Tui):
 def check_slash_command(t: Tui):
     t.type("/dictate")
     listed = "dictate" in t.screen()
-    t.keys("Enter")  # picks the highlighted completion
+    t.keys("Enter")  # picks the highlighted completion, which takes arguments
+    t.keys("Enter")
     started = "● REC" in t.wait_for(lambda s: "● REC" in s or "Text inserted" in s, 5, "the command")
     t.keys("Escape")
     time.sleep(1)
@@ -615,7 +622,7 @@ def check_space_types(t: Tui):
 def check_tap_mode(t: Tui):
     """A tap on an empty prompt starts, another stops; with text, Space
     types, and held it dictates too."""
-    t.voice("tap")
+    t.mode("tap")
     t.keys("Space")
     how = "Space stops" in t.recording()
     time.sleep(1)
@@ -635,7 +642,7 @@ def check_tap_mode(t: Tui):
 def check_tap_long_press(t: Tui):
     """A tap that lasts too long is one tap: it goes on recording when the
     key is released, and types nothing."""
-    t.voice("tap")
+    t.mode("tap")
     with t.holding_space():
         t.recording()
         time.sleep(1.2)
@@ -691,8 +698,8 @@ def check_key_short(t: Tui):
 
 
 def check_key_tap(t: Tui):
-    """`/voice tap` with F8: a tap starts also with text in the prompt."""
-    t.voice("tap")
+    """`/dictate tap` with F8: a tap starts also with text in the prompt."""
+    t.mode("tap")
     t.type("Revisa")
     t.keys("F8")
     how = "F8 stops" in t.recording()
@@ -704,7 +711,7 @@ def check_key_tap(t: Tui):
 
 def check_key_elsewhere(t: Tui):
     """F8 in a dialog does nothing, and in shell mode says why it does not
-    dictate, once however long it is held. With `/voice off` it does nothing."""
+    dictate, once however long it is held. With `/dictate off` it does nothing."""
     t.keys("C-p", "F8")
     time.sleep(0.5)
     quiet = "● REC" not in t.screen()
@@ -716,7 +723,7 @@ def check_key_elsewhere(t: Tui):
         told = t.screen().count("shell mode: leave")
     draft = t.draft()
     t.keys("Escape", "C-u")
-    t.voice("off")
+    t.mode("off")
     t.keys("F8")
     time.sleep(0.8)
     ok = quiet and told == 1 and draft[0] == "ls" and t.fake_log() == [] and "● REC" not in t.screen()
@@ -732,8 +739,8 @@ def check_key_invalid(t: Tui):
     return told and t.draft() == [f"grande {TEXT}"], {"told": told, "draft": t.draft()}
 
 
-def check_voice_off(t: Tui):
-    t.voice("off")
+def check_mode_off(t: Tui):
+    t.mode("off")
     t.type("a")
     with t.holding_space():
         time.sleep(1.5)
@@ -746,20 +753,20 @@ def check_voice_off(t: Tui):
     return ok, {"draft": draft, "log": t.fake_log()}
 
 
-def check_voice_dialog(t: Tui):
-    """`/voice` alone asks, and the answer lasts across restarts."""
-    t.type("/voice")
-    t.keys("Enter")  # picks the completion, which takes arguments
+def check_mode_dialog(t: Tui):
+    """The palette asks, and the answer lasts across restarts."""
+    t.keys("C-p")
+    t.type("hold or tap")
     t.keys("Enter")
     screen = t.wait_for(lambda s: "Dictate with Space" in s, 5, "the dialog")
     listed = all(title in screen for title in ("Hold Space", "Tap Space", "Off"))
     t.keys("Down", "Enter")
-    t.wait_for(lambda s: "Voice: tap Space" in s, 5, "the choice")
+    t.wait_for(lambda s: now_in("tap", s), 5, "the choice")
     t.open()
     t.wait_for(lambda s: "tap Space to dictate" in s, 5, "the hint of the stored mode")
-    t.type("/voice nada")
+    t.type("/dictate nada")
     t.keys("Enter")
-    refused = "does not exist" in t.wait_for(lambda s: "does not exist" in s or "Voice:" in s, 5, "the refusal")
+    refused = "does not exist" in t.wait_for(lambda s: "does not exist" in s or "● REC" in s, 5, "the refusal")
     return listed and refused and t.draft() == [], {"listed": listed, "refused": refused, "draft": t.draft()}
 
 
@@ -773,11 +780,11 @@ def started_with(t: Tui) -> str:
 
 
 def check_model_dialog(t: Tui):
-    """`/voice model` lists the models; the one picked is used from the next
+    """`/dictate model` lists the models; the one picked is used from the next
     dictation on, also after a restart, until another is."""
     before = started_with(t)
     t.keys("C-u")
-    t.type("/voice model")
+    t.type("/dictate model")
     t.keys("Enter")
     screen = t.wait_for(lambda s: "Dictation model" in s, 5, "the dialog")
     listed = all(text in screen for text in ("base", "small", "medium", "download, 465 MiB", "Default", "from the settings"))
@@ -788,12 +795,12 @@ def check_model_dialog(t: Tui):
     t.open()
     restarted = started_with(t)
     t.keys("C-u")
-    t.type("/voice model default")
+    t.type("/dictate model default")
     t.keys("Enter")
     t.wait_for(lambda s: "Model: base (from" in s, 5, "the default")
     after = started_with(t)
     t.keys("C-u")
-    t.type("/voice model nada")
+    t.type("/dictate model nada")
     t.keys("Enter")
     refused = "There is no model nada" in t.wait_for(lambda s: "no model" in s or "Model:" in s, 5, "the refusal")
     seen = [before, picked, restarted, after]
@@ -807,7 +814,7 @@ def check_model_old_server(t: Tui):
     words while they are said, so they are not asked for."""
     before = started_with(t)
     t.keys("C-u")
-    t.type("/voice model turbo")
+    t.type("/dictate model turbo")
     t.keys("Enter")
     t.wait_for(lambda s: "Model: large-v3-turbo-q5_0" in s, 5, "the choice")
     seen = [before, started_with(t)]
@@ -831,7 +838,7 @@ def check_gpu(t: Tui):
     started_with(t)
     server = int(next(line.split()[1] for line in t.fake_log() if line.startswith("serve ")))
     t.keys("C-u")
-    t.type("/voice model")
+    t.type("/dictate model")
     t.keys("Enter")
     screen = t.wait_for(lambda s: "Dictation model" in s, 5, "the dialog")
     listed = "installed, on the GPU" in screen and "slow" not in screen
@@ -866,13 +873,13 @@ def check_previous_language(t: Tui):
 def check_model_download(t: Tui):
     """One that is missing is downloaded if the user agrees, who goes on
     dictating with the one before, and is used once it is there."""
-    t.type("/voice model small")
+    t.type("/dictate model small")
     t.keys("Enter")
     t.wait_for(lambda s: "Download small?" in s, 5, "the question")
     t.keys("Escape")
     time.sleep(0.5)
     declined = not any(line.startswith("download") for line in t.fake_log())
-    t.type("/voice model small")
+    t.type("/dictate model small")
     t.keys("Enter")
     t.wait_for(lambda s: "Download small?" in s, 5, "the question")
     t.keys("Enter")
@@ -886,7 +893,7 @@ def check_model_download(t: Tui):
 
 
 def check_model_download_fails(t: Tui):
-    t.type("/voice model small")
+    t.type("/dictate model small")
     t.keys("Enter")
     t.wait_for(lambda s: "Download small?" in s, 5, "the question")
     t.keys("Enter")
@@ -897,9 +904,9 @@ def check_model_download_fails(t: Tui):
 
 
 def check_languages_dialog(t: Tui):
-    """`/voice languages` asks for them one at a time, from those there were;
+    """`/dictate languages` asks for them one at a time, from those there were;
     leaving changes nothing, and named with the command it does not ask."""
-    t.type("/voice languages")
+    t.type("/dictate languages")
     t.keys("Enter")
     screen = t.wait_for(lambda s: "Your mother tongue" in s, 5, "the dialog")
     listed = all(text in screen for text in ("Any language", "English", "Norwegian"))
@@ -911,18 +918,18 @@ def check_languages_dialog(t: Tui):
     t.wait_for(lambda s: "only Spanish and Russian" in s, 5, "the third question")
     t.keys("Enter")
     t.wait_for(lambda s: "Languages: Spanish and Russian" in s, 5, "the choice")
-    t.type("/voice languages")
+    t.type("/dictate languages")
     t.keys("Enter")
     t.wait_for(lambda s: "Your mother tongue" in s, 5, "the dialog again")
     t.keys("Enter", "Enter", "Escape")
     kept = t.languages()
-    t.type("/voice languages")
+    t.type("/dictate languages")
     t.keys("Enter")
     t.wait_for(lambda s: "Your mother tongue" in s, 5, "the dialog once more")
     t.keys("Enter", "Enter", "Enter")
     time.sleep(0.5)
     for typed, said in (("ru en", "Russian and English"), ("en klingon", "Unknown language 'klingon'"), ("any", "Languages: any")):
-        t.type(f"/voice languages {typed}")
+        t.type(f"/dictate languages {typed}")
         t.keys("Enter")
         t.wait_for(lambda s, said=said: said in s, 5, f"the answer to {typed}")
     ok = listed and kept == ["es ru"] and t.languages() == ["es ru", "es ru", "ru en", "any"] and t.draft() == []
@@ -949,7 +956,7 @@ def check_languages_old_binary(t: Tui):
     """One before 0.5.0 has no such command: it says so only when asked."""
     quiet = not any(suggested(t) for _ in range(2)) and "Text inserted" in t.toasts()
     t.keys("C-u")
-    t.type("/voice languages es ru")
+    t.type("/dictate languages es ru")
     t.keys("Enter")
     told = "0.5.0 or later" in t.wait_for(lambda s: "media-dictate 0.5" in s or "Languages:" in s, 5, "the refusal")
     return quiet and told, {"quiet": quiet, "told": told, "toast": t.toasts()}
@@ -957,7 +964,7 @@ def check_languages_old_binary(t: Tui):
 
 def check_languages_option(t: Tui):
     """The option of the plugin goes before the settings, so it says so."""
-    t.type("/voice languages")
+    t.type("/dictate languages")
     t.keys("Enter")
     t.wait_for(lambda s: '"language" option' in s or "Your mother tongue" in s, 5, "the refusal")
     told = "says es,en: change it there" in t.toasts()
@@ -969,7 +976,7 @@ def check_languages_real(t: Tui):
     settings = t.dirs["config"] / "media-transcriber-dictate" / "config.toml"
     settings.parent.mkdir()
     settings.write_text("# Mine\nvad = true\n")
-    t.type("/voice languages spanish en")
+    t.type("/dictate languages spanish en")
     t.keys("Enter")
     t.wait_for(lambda s: "Languages: Spanish and English" in s, 5, "the choice")
     kept = settings.read_text()
@@ -1200,8 +1207,8 @@ CHECKS = {
     "key-tap": (check_key_tap, {"options": {"key": "F8"}}),
     "key-elsewhere": (check_key_elsewhere, {"options": {"key": "f8"}}),
     "key-invalid": (check_key_invalid, {"options": {"key": "g"}}),
-    "voice-off": (check_voice_off, {}),
-    "voice-dialog": (check_voice_dialog, {}),
+    "mode-off": (check_mode_off, {}),
+    "mode-dialog": (check_mode_dialog, {}),
     "model-dialog": (check_model_dialog, {}),
     "model-old-server": (check_model_old_server, {"fake": {"old": True}}),
     "gpu": (check_gpu, {"fake": {"gpu": ["base"]}}),
