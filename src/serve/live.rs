@@ -10,7 +10,10 @@
 //! hears the better it understands, and the better it tells the language: an
 //! accent is often taken for the mother tongue at first. When that gets too
 //! long, or too slow, the words up to a pause are left as they are, and the
-//! next ones hear the recording from there, in the same language.
+//! next ones hear the recording from there, in the same language. On a slow
+//! machine that comes so soon that it may be the wrong one. So it waits while
+//! the language is in doubt, and if what comes after seems to be in another,
+//! all of it is heard once more.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -28,10 +31,15 @@ const LONG: usize = 25 * SAMPLE_RATE as usize;
 const TOO_LONG: usize = 28 * SAMPLE_RATE as usize;
 /// The least audio to leave behind: with less, the words are worse.
 const ENOUGH: usize = 4 * SAMPLE_RATE as usize;
+/// The least after the words left behind to tell that it is another language.
+const TELLING: usize = 3 * SAMPLE_RATE as usize;
 /// A preview that takes longer than this hears too much for this machine. Less
 /// would show the words sooner, and worse: `small` on 8 cores gets 8 % wrong
 /// with 500 ms and 6 % with this.
 const SLOW: Duration = Duration::from_millis(750);
+/// The same while the language is in doubt, as it is with a foreign accent:
+/// the more it hears, the better it tells it.
+const SLOW_IN_DOUBT: Duration = Duration::from_millis(1_100);
 /// Speech enough to show, though its language is in doubt. With less, half of
 /// what comes out then is in another one, and it is clear in 9 of 10 cases.
 const CLEAR_SECS: f64 = 3.0;
@@ -122,6 +130,10 @@ pub struct Live {
     next: Option<Instant>,
     /// The language it was last heard in.
     language: Option<String>,
+    /// Whether that is no longer in question.
+    settled: bool,
+    /// Whether all of it is being heard once more, to settle it.
+    again: bool,
     /// Where the next preview starts to hear the recording, in samples.
     from: usize,
     /// Where it stops, to leave behind what is before.
@@ -138,11 +150,10 @@ pub struct Live {
 pub struct Look {
     /// Set when it is no longer wanted.
     pub cancel: Arc<AtomicBool>,
-    /// The language, when there is no need to detect it: that of the words left
-    /// behind.
+    /// The language to lean towards: that of the preview before.
     pub language: Option<String>,
-    /// The language to lean towards, or else: that of the preview before.
-    pub previous: Option<String>,
+    /// The least audio to detect it in. Less is in `language`.
+    pub detect_from: usize,
     /// The samples of the recording to hear, or those there are.
     pub samples: Range<usize>,
 }
@@ -153,6 +164,8 @@ impl Live {
             cancel: Arc::default(),
             next: Some(now + FIRST),
             language: None,
+            settled: false,
+            again: false,
             from: 0,
             upto: None,
             behind: String::new(),
@@ -167,10 +180,22 @@ impl Live {
         self.next.take_if(|next| now >= *next)?;
         Some(Look {
             cancel: Arc::clone(&self.cancel),
-            language: self.language.clone().filter(|_| !self.behind.is_empty()),
-            previous: self.language.clone(),
+            language: self.language.clone(),
+            detect_from: self.detect_from(),
             samples: self.from..self.upto.unwrap_or(usize::MAX),
         })
+    }
+
+    /// The words left behind may be in the wrong language as long as there is
+    /// room to hear them again.
+    fn detect_from(&self) -> usize {
+        if self.settled || self.from + TELLING > LONG {
+            usize::MAX
+        } else if self.behind.is_empty() {
+            0
+        } else {
+            TELLING
+        }
     }
 
     /// A preview ended after `took`. Returns what to show, when it is new.
@@ -184,10 +209,24 @@ impl Live {
     ) -> Option<Words> {
         let heard = preview.ok()?;
         let on_gpu = heard.as_ref().is_some_and(|heard| heard.on_gpu);
+        // Hearing all of it once more says nothing of the machine.
+        let took = if self.again { took.min(TOO_SLOW) } else { took };
         self.next = pace.rest(took, on_gpu).map(|rest| now + rest);
         let upto = self.upto.take();
-        let heard = heard.filter(|heard| !heard.is_lost())?;
-        if heard.language.is_some() && heard.language != self.language {
+        let heard = heard?;
+        let differs = heard.language.is_some() && heard.language != self.language;
+        let after = !self.behind.is_empty();
+        if differs && after {
+            self.hear_again(&heard, now);
+            return None;
+        }
+        if heard.is_lost() {
+            return None;
+        }
+        let told = after && heard.certain && heard.samples >= TELLING;
+        self.settled |= self.again || told;
+        self.again = false;
+        if differs {
             // No word of the ones shown is among the new ones.
             self.ahead = Steady::default();
             self.language.clone_from(&heard.language);
@@ -203,7 +242,8 @@ impl Live {
         let text = (clear && !new.is_empty())
             .then(|| words::join(&self.behind, &self.ahead.show(new)))
             .filter(|text| *text != self.shown);
-        if heard.samples >= LONG || (took > SLOW && heard.samples >= ENOUGH) {
+        let slow = if heard.certain { SLOW } else { SLOW_IN_DOUBT };
+        if heard.samples >= LONG || (took > slow && heard.samples >= ENOUGH) {
             self.hear_less(&heard);
         }
         let text = text?;
@@ -212,6 +252,21 @@ impl Live {
             text,
             language: heard.language,
         })
+    }
+
+    /// The words left behind may be in the wrong language, as the ones after
+    /// are in another. The next preview hears it all, and what it says stays. If
+    /// that is too much for one, they are left as they are.
+    fn hear_again(&mut self, heard: &Heard, now: Instant) {
+        if self.from + heard.samples > LONG {
+            self.settled = true;
+            return;
+        }
+        self.again = true;
+        self.from = 0;
+        self.behind.clear();
+        self.ahead = Steady::default();
+        self.next = self.next.map(|_| now);
     }
 
     /// Leaves behind what was heard, if the user was silent when it ended. If
@@ -258,6 +313,13 @@ mod tests {
             speech: vec![0..end / 2, end / 2..end],
             samples: end + SEC / 2,
             on_gpu: false,
+        }
+    }
+
+    fn in_russian(heard: Heard) -> Heard {
+        Heard {
+            language: Some("ru".to_string()),
+            ..heard
         }
     }
 
@@ -450,25 +512,82 @@ mod tests {
         let took = Duration::from_millis(900);
         previews.show(going_on("Uno y dos", 3, &[2]), took);
         assert_eq!(previews.wanted(), (0, None), "there is too little");
+        let in_doubt = Heard {
+            certain: false,
+            ..going_on("Uno. Dos y tres", 9, &[6])
+        };
+        previews.show(in_doubt.clone(), took);
+        assert_eq!(previews.wanted(), (0, None), "it may be another language");
         previews.show(going_on("Uno. Dos y tres", 9, &[6]), took);
+        assert_eq!(previews.wanted(), (0, Some(6)));
+
+        let mut previews = Previews::new();
+        previews.show(in_doubt, SLOW);
         assert_eq!(previews.wanted(), (0, Some(6)));
     }
 
     #[test]
     fn test_the_language_is_detected_until_words_are_left_behind() {
         let mut previews = Previews::new();
-        let es = Some("es".to_string());
-        for (heard, settled) in [
-            (Heard::default(), None),
-            (heard("Revisa", true, 1.0), None),
-            (heard("Revisa el código", true, 20.0), None),
-            (heard("Revisa el código.", true, 25.0), es.clone()),
+        for (heard, from) in [
+            (Heard::default(), 0),
+            (heard("Revisa", true, 1.0), 0),
+            (heard("Revisa el código", true, 20.0), 0),
+            (heard("Revisa el código.", true, 25.0), usize::MAX),
         ] {
-            let previous = es.clone().filter(|_| !heard.text.is_empty());
+            let last = heard.language.clone();
             previews.show(heard, QUICK);
             let look = previews.live.due(previews.now + SLOW).unwrap();
-            assert_eq!((look.language, look.previous), (settled, previous));
+            assert_eq!((look.language, look.detect_from), (last, from));
         }
+    }
+
+    /// A slow machine, that leaves 5.5 s of Spanish behind.
+    fn slowed() -> Previews {
+        let mut previews = Previews::new();
+        let took = Duration::from_millis(900);
+        previews.show(heard("Si estás ya.", true, 5.0), took);
+        assert_eq!(previews.wanted(), (5, None));
+        assert_eq!(previews.live.detect_from(), TELLING);
+        previews
+    }
+
+    #[test]
+    fn test_what_comes_after_tells_the_language_of_the_words_left_behind() {
+        let mut previews = slowed();
+        // Its words are not mixed with the ones before, and may be none.
+        let after = in_russian(heard("", false, 4.0));
+        assert_eq!(previews.show(after, QUICK), None);
+        let look = previews.live.due(previews.now).expect("at once");
+        assert_eq!(look.samples, 0..usize::MAX);
+        assert_eq!(
+            (look.language.as_deref(), look.detect_from),
+            (Some("es"), 0)
+        );
+        // It takes long, which is no reason to give up.
+        previews.pace.slow = 1;
+        let told = "Сейчас я проверяю. Она работает";
+        let all = previews.show(in_russian(heard(told, false, 10.0)), SLOW);
+        assert_eq!(all.as_deref(), Some(told));
+        assert_eq!(previews.wanted(), (10, None));
+        assert_eq!(previews.live.detect_from(), usize::MAX, "only once");
+    }
+
+    #[test]
+    fn test_the_words_left_behind_stay_if_they_were_right_or_it_is_too_late() {
+        let mut previews = slowed();
+        // Too short to be asked.
+        previews.show(heard("Funciona", true, 1.0), QUICK);
+        assert_eq!(previews.live.detect_from(), TELLING);
+        let shown = previews.show(heard("Funciona bien", true, 4.0), QUICK);
+        assert_eq!(shown.as_deref(), Some("Si estás ya. Funciona bien"));
+        assert_eq!(previews.live.detect_from(), usize::MAX);
+
+        let mut previews = slowed();
+        let late = in_russian(heard("Она работает", true, 21.0));
+        assert_eq!(previews.show(late, QUICK), None);
+        assert_eq!(previews.wanted(), (5, None));
+        assert_eq!(previews.live.detect_from(), usize::MAX);
     }
 
     #[test]
@@ -477,10 +596,7 @@ mod tests {
         let taken_for_spanish = heard("Y muy fácil con OpenCode hacer una cosa así", true, 3.0);
         previews.show(taken_for_spanish, QUICK);
         let told = "И очень легко с OpenCode сделать одну такую вещь";
-        let heard = Heard {
-            language: Some("ru".to_string()),
-            ..heard(told, true, 4.0)
-        };
+        let heard = in_russian(heard(told, true, 4.0));
         assert_eq!(previews.show(heard, QUICK).as_deref(), Some(told));
     }
 

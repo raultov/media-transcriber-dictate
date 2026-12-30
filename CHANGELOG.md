@@ -19,6 +19,14 @@ All notable changes to this crate are documented here. The format follows
 - `warm-up` gave a good GPU up for a day, and left dictations to the CPU, when
   something else kept the machine so busy that compiling took over two minutes.
   Now it gives as long to each part.
+- **On a slower computer, an accent could still leave the words shown while you
+  speak in another language to the end.** To keep up, it leaves the first ones as
+  they are after a few seconds, and the language with them. Now it waits a little
+  longer while that is in doubt, and if what you say next sounds like another
+  one, it hears it all once more. In 41 dictations of 20 to 29 s of Russian by
+  people who grew up with Spanish, with `small` on 8 cores, the last words shown
+  were in another language in 8, and now in 4. Nothing changes in your mother
+  tongue.
 
 ## [0.6.1] - 2026-12-30
 

@@ -366,9 +366,10 @@ impl Decoder for Whisper {
         audio: Vec<f32>,
         look: &Look,
     ) -> Result<Option<Heard>, DictateError> {
-        let previous = look.previous.as_ref().or(self.heard.as_ref());
-        let options =
-            job.preview_options(look.language.as_deref(), previous.map(String::as_str))?;
+        let previous = look.language.as_ref().or(self.heard.as_ref());
+        let known = look.language.as_deref();
+        let known = known.filter(|_| audio.len() < look.detect_from);
+        let options = job.preview_options(known, previous.map(String::as_str))?;
         let samples = audio.len();
         let engine = self.engine(job);
         let fell_back = job.load_on(engine)?;
