@@ -187,6 +187,7 @@ prompt that behaves as the real one.
 | Date | Claude Code | System | Terminal | Result |
 |---|---|---|---|---|
 | 2026-12-29 | 2.1.358 and 2.1.352 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.1.0, installed from a copy of this repository's marketplace, with `media-dictate` 0.6.0 on an RTX 4060 Ti: 71 of 71 checks pass on each, no prompt sent but those of the 8 checks that send one, 0 servers left |
+| 2026-12-30 | 2.1.358 and 2.1.352 | Ubuntu 26.04.1 LTS, x86_64, PipeWire | tmux 3.6 | Plugin 0.1.2, installed as above, with `media-dictate` 0.6.1 on an RTX 4060 Ti: 71 of 71 checks pass on 2.1.352. On 2.1.358, 70: `live-words-typing-fast` lost a letter while the machine was overloaded, and passed 20 times in a row after that. Versions 0.1.0 and 0.1.1 have the same fault |
 
 ## Known limitations
 
