@@ -283,6 +283,9 @@ of 10 dictations after another language, and once named, in 1 or 2 of 100. It
 was spoken by synthetic voices. `large-v3-turbo-q5_0` makes fewer of these
 mistakes, but it also gains from it.
 
+The words shown while you speak may start in another language, and change to
+yours once you have said a little more.
+
 The command writes the `language` line of the [settings file](#settings), which
 it creates if there is none:
 

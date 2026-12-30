@@ -12,6 +12,18 @@ All notable changes to this crate are documented here. The format follows
   instead of the microphone. `voice-bench/`, in the repository, uses it to tell
   how a change, a model or another computer does with your own voice.
 
+### Fixed
+
+- **With an accent, the words shown while you speak often went on in another
+  language to the end**, even when the text was right. An accent sounds like the
+  mother tongue, above all at the beginning, and `serve` stopped listening for
+  the language after 2 s of speech. Now it goes on until it leaves the first
+  words behind, and if the language changes, so do all the words shown. In 70
+  sentences of Russian by people who grew up with Spanish, after a dictation in
+  Spanish, the last words shown were in another language in 36 % with `small`,
+  and now in 9 %; in 27 % and 6 % with `base`; and in 21 % and 4 % with
+  `large-v3-turbo-q5_0`.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added

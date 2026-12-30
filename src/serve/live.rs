@@ -7,9 +7,10 @@
 //! CPU there are none ([`crate::transcribe::Prepared::affords_preview`]).
 //!
 //! A preview hears the recording from the beginning, because the more it
-//! hears the better it understands. When that gets too long, or too slow, the
-//! words up to a pause are left as they are, and the next ones hear the
-//! recording from there.
+//! hears the better it understands, and the better it tells the language: an
+//! accent is often taken for the mother tongue at first. When that gets too
+//! long, or too slow, the words up to a pause are left as they are, and the
+//! next ones hear the recording from there, in the same language.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -34,9 +35,6 @@ const SLOW: Duration = Duration::from_millis(750);
 /// Speech enough to show, though its language is in doubt. With less, half of
 /// what comes out then is in another one, and it is clear in 9 of 10 cases.
 const CLEAR_SECS: f64 = 3.0;
-/// Speech enough to stop detecting its language, which may take half of the
-/// time and cannot be given up half way.
-const SETTLED_SECS: f64 = 2.0;
 /// Before the first preview. Sooner, there is too little speech to show, and
 /// the next preview comes later for it.
 const FIRST: Duration = Duration::from_secs(1);
@@ -122,7 +120,7 @@ pub struct Live {
     /// When to listen again; `None` while a preview is being made, and once
     /// there will be no more.
     next: Option<Instant>,
-    /// The language, once it is beyond doubt.
+    /// The language it was last heard in.
     language: Option<String>,
     /// Where the next preview starts to hear the recording, in samples.
     from: usize,
@@ -140,8 +138,11 @@ pub struct Live {
 pub struct Look {
     /// Set when it is no longer wanted.
     pub cancel: Arc<AtomicBool>,
-    /// The language, when there is no need to detect it.
+    /// The language, when there is no need to detect it: that of the words left
+    /// behind.
     pub language: Option<String>,
+    /// The language to lean towards, or else: that of the preview before.
+    pub previous: Option<String>,
     /// The samples of the recording to hear, or those there are.
     pub samples: Range<usize>,
 }
@@ -166,7 +167,8 @@ impl Live {
         self.next.take_if(|next| now >= *next)?;
         Some(Look {
             cancel: Arc::clone(&self.cancel),
-            language: self.language.clone(),
+            language: self.language.clone().filter(|_| !self.behind.is_empty()),
+            previous: self.language.clone(),
             samples: self.from..self.upto.unwrap_or(usize::MAX),
         })
     }
@@ -185,7 +187,9 @@ impl Live {
         self.next = pace.rest(took, on_gpu).map(|rest| now + rest);
         let upto = self.upto.take();
         let heard = heard.filter(|heard| !heard.is_lost())?;
-        if heard.certain && heard.speech_secs >= SETTLED_SECS {
+        if heard.language.is_some() && heard.language != self.language {
+            // No word of the ones shown is among the new ones.
+            self.ahead = Steady::default();
             self.language.clone_from(&heard.language);
         }
         if let Some(upto) = upto {
@@ -451,17 +455,33 @@ mod tests {
     }
 
     #[test]
-    fn test_the_language_is_settled_once_there_is_enough_speech() {
+    fn test_the_language_is_detected_until_words_are_left_behind() {
         let mut previews = Previews::new();
-        for (certain, speech_secs, language) in [
-            (true, 1.0, None),
-            (false, 5.0, None),
-            (true, 2.0, Some("es")),
+        let es = Some("es".to_string());
+        for (heard, settled) in [
+            (Heard::default(), None),
+            (heard("Revisa", true, 1.0), None),
+            (heard("Revisa el código", true, 20.0), None),
+            (heard("Revisa el código.", true, 25.0), es.clone()),
         ] {
-            previews.show(heard("Revisa", certain, speech_secs), QUICK);
+            let previous = es.clone().filter(|_| !heard.text.is_empty());
+            previews.show(heard, QUICK);
             let look = previews.live.due(previews.now + SLOW).unwrap();
-            assert_eq!(look.language.as_deref(), language, "{speech_secs} s");
+            assert_eq!((look.language, look.previous), (settled, previous));
         }
+    }
+
+    #[test]
+    fn test_another_language_changes_all_the_words() {
+        let mut previews = Previews::new();
+        let taken_for_spanish = heard("Y muy fácil con OpenCode hacer una cosa así", true, 3.0);
+        previews.show(taken_for_spanish, QUICK);
+        let told = "И очень легко с OpenCode сделать одну такую вещь";
+        let heard = Heard {
+            language: Some("ru".to_string()),
+            ..heard(told, true, 4.0)
+        };
+        assert_eq!(previews.show(heard, QUICK).as_deref(), Some(told));
     }
 
     #[test]

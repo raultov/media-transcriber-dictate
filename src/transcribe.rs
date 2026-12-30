@@ -189,8 +189,8 @@ impl Prepared {
 
     /// How to listen to a recording that goes on.
     ///
-    /// `language` is the one a previous preview was certain of, and `heard`
-    /// is that of [`Prepared::run_on`].
+    /// `language` is the one it is known to be in, and `heard` the one the user
+    /// was last heard in, which weighs as in [`Prepared::run_on`].
     pub fn preview_options(
         &self,
         language: Option<&str>,

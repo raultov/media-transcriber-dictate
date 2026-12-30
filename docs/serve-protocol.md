@@ -77,8 +77,8 @@ A dictation:
   `preview: true`, unless the settings say `preview = false`, and any number
   of times, none included. It holds all the words since the recording began, and
   any of them may be another one in the next: the more the server hears, the
-  better it understands. A word that is still being said is left out until it
-  is whole. It makes more mistakes than the `final`, which is transcribed anew.
+  better it understands. Since 0.6.1 so may the `language`, and then all of them
+  are. A word that is still being said is left out until it is whole. It makes more mistakes than the `final`, which is transcribed anew.
   The server rests between them at least as long as each one takes, and twice as
   long on the CPU; it gives up the one it is making when the recording ends, and
   stops after two in a row that took over 1.5 s.
