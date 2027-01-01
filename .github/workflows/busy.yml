@@ -50,6 +50,15 @@ jobs:
         env:
           AGAINST: ${{ inputs.against }}
         run: |
-          cargo build --release --target-dir other --config \
-            "patch.crates-io.whisper-rs-sys={git='https://github.com/raultov/media-transcriber-mcp', rev='$AGAINST'}"
-          python3 voice-bench/busy.py --binary other/release/media-dictate --threads 4 --rounds 3 speech.wav || true
+          cargo build --release --target-dir other \
+            --config 'patch.crates-io.whisper-rs-sys.git="https://github.com/raultov/media-transcriber-mcp"' \
+            --config "patch.crates-io.whisper-rs-sys.rev=\"$AGAINST\""
+          # By turns, as the runner is not always as fast.
+          for turn in 1 2 3; do
+            for build in target other; do
+              echo "$build, turn $turn"
+              python3 voice-bench/busy.py --binary $build/release/media-dictate --busy 0 --rounds 7 speech.wav
+              python3 voice-bench/busy.py --binary $build/release/media-dictate --busy 0 --rounds 7 --threads 3 speech.wav
+            done
+          done
+          python3 voice-bench/busy.py --binary other/release/media-dictate --threads 4 --rounds 3 --limit 180 speech.wav || true
