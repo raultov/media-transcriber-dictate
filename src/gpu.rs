@@ -34,9 +34,12 @@ const LOAD_LIMIT: Duration = Duration::from_secs(60);
 /// The CPU gets as long as the GPU took, and this at least: beyond it, it
 /// has lost.
 const CPU_LEAST: Duration = Duration::from_secs(2);
-/// How long a failure of the GPU is remembered: something else may have had
-/// all its memory, and drivers get better.
+/// How long a failure of the GPU is remembered when something else may have
+/// caused it, by taking all its memory or every core.
 const FAILURE_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long when it is its own: it crashed, or got the words wrong. Trying it
+/// again may freeze the desktop that it draws, and only another driver helps.
+const FAULT_LASTS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// What to decode a model on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +64,9 @@ pub struct Verdict {
     pub cpu_secs: Option<f64>,
     /// Why the GPU is of no use, unless it is only slower.
     pub problem: Option<String>,
+    /// Whether that is the fault of the GPU, or of its driver.
+    #[serde(default)]
+    pub faulty: bool,
 }
 
 impl Verdict {
@@ -74,6 +80,22 @@ impl Verdict {
             gpu: false,
             problem: Some(problem.into()),
             ..self
+        }
+    }
+
+    fn at_fault(self, problem: &str) -> Self {
+        Self {
+            faulty: true,
+            ..self.because(problem)
+        }
+    }
+
+    /// How long it stands.
+    fn lasts(&self) -> Duration {
+        match (&self.problem, self.faulty) {
+            (None, _) => Duration::MAX,
+            (Some(_), false) => FAILURE_LASTS,
+            (Some(_), true) => FAULT_LASTS,
         }
     }
 }
@@ -140,8 +162,9 @@ impl Records {
         let record: Record = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
         let same = record.version == env!("CARGO_PKG_VERSION")
             && record.size == std::fs::metadata(model).ok()?.len();
-        let stale = record.verdict.problem.is_some()
-            && written.elapsed().is_ok_and(|age| age > FAILURE_LASTS);
+        let stale = written
+            .elapsed()
+            .is_ok_and(|age| age > record.verdict.lasts());
         (same && !stale).then_some(record.verdict)
     }
 
@@ -314,7 +337,7 @@ fn judge(
             Ok(Step::Failed { why }) => return verdict.because(why),
             Ok(Step::Gpu { secs, text }) => {
                 if !is_what_was_said(&text) {
-                    return verdict.because("the GPU got the words wrong");
+                    return verdict.at_fault("the GPU got the words wrong");
                 }
                 verdict.gpu = true;
                 verdict.gpu_secs = Some(secs);
@@ -336,7 +359,7 @@ fn judge(
                 return verdict.because(format!("the GPU took over {secs} s"));
             }
             Err(Missing::Gone) => {
-                return verdict.because("trying the GPU ended badly: its driver may be at fault");
+                return verdict.at_fault("trying the GPU ended badly: its driver may be at fault");
             }
         }
     }

@@ -4,6 +4,16 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **A GPU that crashes or gets the words wrong is tried again after a month**,
+  and not after a day: that may freeze the desktop it draws for a moment, and
+  only another driver helps. After changing the driver, `media-dictate warm-up
+  --again` tries it at once. One without enough free memory, or that took too
+  long, is still tried again after a day, as something else may have caused it.
+
 ## [0.6.3] - 2027-01-01
 
 ### Fixed

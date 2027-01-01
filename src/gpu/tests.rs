@@ -84,16 +84,33 @@ fn test_a_gpu_that_fails_is_not_used() {
         why: "too little memory".into(),
     };
     let here = || device("Radeon");
-    for (steps, end, problem) in [
-        (vec![Step::NoGpu], Missing::Gone, "no GPU was found"),
-        (vec![here(), wrong], Missing::Gone, "the words wrong"),
-        (vec![here(), failed], Missing::Gone, "too little memory"),
-        (vec![here()], Missing::Slow, "over 120 s"),
-        (vec![here()], Missing::Gone, "ended badly"),
-        (vec![], Missing::Gone, "ended badly"),
+    for (steps, end, problem, lasts) in [
+        (
+            vec![Step::NoGpu],
+            Missing::Gone,
+            "no GPU was found",
+            FAILURE_LASTS,
+        ),
+        (
+            vec![here(), wrong],
+            Missing::Gone,
+            "the words wrong",
+            FAULT_LASTS,
+        ),
+        (
+            vec![here(), failed],
+            Missing::Gone,
+            "too little memory",
+            FAILURE_LASTS,
+        ),
+        // A busy computer does that too, while the programs are compiled.
+        (vec![here()], Missing::Slow, "over 120 s", FAILURE_LASTS),
+        (vec![here()], Missing::Gone, "ended badly", FAULT_LASTS),
+        (vec![], Missing::Gone, "ended badly", FAULT_LASTS),
     ] {
         let verdict = after(steps, end);
         assert!(!verdict.gpu, "{verdict:?}");
+        assert_eq!(verdict.lasts(), lasts, "{verdict:?}");
         let text = verdict.to_string();
         assert!(
             text.starts_with("CPU: ") && text.contains(problem),
@@ -178,18 +195,26 @@ fn write_ago(records: &Records, model: &Path, verdict: &Verdict, ago: Duration) 
 }
 
 #[test]
-fn test_a_failure_is_not_remembered_for_long() {
+fn test_a_failure_is_not_remembered_for_ever() {
     let (_dir, records, model) = records();
-    let write_long_ago =
-        |verdict: &Verdict| write_ago(&records, &model, verdict, FAILURE_LASTS * 2);
-    let failed = after(vec![device("Radeon")], Missing::Gone);
-    records.write(&model, &failed).unwrap();
-    assert_eq!(records.choose(&model), Choice::Cpu);
-    write_long_ago(&failed);
-    assert_eq!(records.choose(&model), Choice::Untried);
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    let chosen = |verdict: &Verdict, days: u32| {
+        write_ago(&records, &model, verdict, DAY * days);
+        records.choose(&model)
+    };
+    let no_memory = Step::Failed {
+        why: "too little memory".into(),
+    };
+    let full = after(vec![device("Radeon"), no_memory], Missing::Gone);
+    assert_eq!(chosen(&full, 0), Choice::Cpu);
+    assert_eq!(chosen(&full, 2), Choice::Untried);
+    // For longer when the GPU is at fault.
+    let crashed = after(vec![device("Radeon")], Missing::Gone);
+    assert_eq!(chosen(&crashed, 29), Choice::Cpu);
+    assert_eq!(chosen(&crashed, 31), Choice::Untried);
     // One that is only slower stays so.
-    write_long_ago(&after(whole_trial(1.2, 0.34), Missing::Gone));
-    assert_eq!(records.choose(&model), Choice::Cpu);
+    let slow = after(whole_trial(1.2, 0.34), Missing::Gone);
+    assert_eq!(chosen(&slow, 365), Choice::Cpu);
 }
 
 #[test]
