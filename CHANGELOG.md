@@ -20,10 +20,11 @@ All notable changes to this crate are documented here. The format follows
   | 16 of 16 | 8 to 14 s | 1.5 s |
   | 16 of 16, by a build | 9 to over 30 s | 2 s |
 
-  The words shown while you speak keep coming too: with 12 taken, each time took
-  6 s, so there were none, and now takes 0.5 s. The text does not change. What
-  `cargo install` builds from crates.io does not have this, as it uses whisper.cpp
-  as it is published.
+  Windows was the worst: with the 4 processors of a GitHub runner taken, 11 s of
+  speech took almost 3 minutes, and now 7 s. The words shown while you speak keep
+  coming too: with 12 of 16 taken, each time took 6 s, so there were none, and now
+  takes 0.5 s. The text does not change. What `cargo install` builds from crates.io
+  does not have this, as it uses whisper.cpp as it is published.
 
 ### Added
 
