@@ -25,9 +25,10 @@ fn env_path(name: &str) -> PathBuf {
 
 /// A corpus clip, the extra arguments, and the MCP golden it must match.
 /// The MCP's arguments for each golden are in its `tests/e2e_transcribe.rs`.
-const CASES: [(&str, &[&str], &str); 5] = [
+const CASES: [(&str, &[&str], &str); 6] = [
     ("speech_30s.wav", &["--language", "es"], "speech_text"),
     ("speech_30s.wav", &[], "speech_text_auto"),
+    ("speech_15s.wav", &["--language", "es"], "short_text"),
     (
         "speech_30s.wav",
         &["--language", "es", "--no-vad"],

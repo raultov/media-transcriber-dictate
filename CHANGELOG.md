@@ -13,6 +13,9 @@ All notable changes to this crate are documented here. The format follows
   only another driver helps. After changing the driver, `media-dictate warm-up
   --again` tries it at once. One without enough free memory, or that took too
   long, is still tried again after a day, as something else may have caused it.
+- `media-dictate transcribe` takes some 40 % less time with files of under 25 s,
+  as dictations already did, and as media-transcriber-mcp does now. A few words
+  may differ, but the text is as good.
 
 ## [0.6.3] - 2027-01-01
 

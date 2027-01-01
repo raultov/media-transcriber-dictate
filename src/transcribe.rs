@@ -115,7 +115,9 @@ pub fn transcribe_file(
     let mut options = decode_options(request)?;
     options.threads = threads.unwrap_or(options.threads);
     let samples = wav::read_pcm16k_mono(wav_path)?;
-    Prepared::with_options(options, request)?.run(samples, Vec::new())
+    let mut prepared = Prepared::with_options(options, request)?;
+    prepared.options.fit_window = prepared.model.vad.is_some();
+    prepared.run(samples, Vec::new())
 }
 
 /// A transcription ready to run: the options are valid and the models
