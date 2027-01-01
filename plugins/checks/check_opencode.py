@@ -520,8 +520,9 @@ def check_hold_escape_restores(t: Tui):
         time.sleep(0.8)
         with t.holding_space():
             t.recording()
-            t.keys("Escape")
-            t.wait_for(lambda s: "Dictation cancelled" in s, 5, "the cancellation")
+        # Another key ends the repeats of the first, also while both are down.
+        t.keys("Escape", pause=0)
+        t.wait_for(lambda s: "Dictation cancelled" in s, 5, "the cancellation")
         time.sleep(0.6)
         t.type("|")
         seen += t.draft()
