@@ -356,8 +356,8 @@ CPU. The wait after you stop, with the same six recordings:
 
 A GPU can also be slower, such as a small one that draws the desktop at the same
 time, and some drivers fail. So each model is tried on it once, in a process
-of its own, before any dictation uses it. `models download` does it, and so do
-the plugins. By hand:
+of its own, before any dictation uses it, and once a day while the GPU fails.
+`models download` does it, and so do the plugins. By hand:
 
 ```bash
 media-dictate warm-up                  # with the model in the settings
