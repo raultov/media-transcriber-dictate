@@ -66,7 +66,7 @@ export async function languages($: EngineInterface, binary: string, wanted: read
  * settings, so the first dictation does not wait for the GPU to get ready. It
  * takes 10 s or so, once, and then a moment. Nothing depends on it: until it
  * is done, dictations use the CPU, and if Claude Code is closed meanwhile it
- * starts again the next time.
+ * starts again another time.
  */
 export async function warmUp($: EngineInterface, binary: string, model: string | undefined): Promise<void> {
   const which = model === undefined ? [] : ["--model", model]

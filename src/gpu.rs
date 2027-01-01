@@ -12,6 +12,7 @@
 //! and a new process has the GPU ready in some 0.3 s, while the user speaks.
 
 use std::fs::{File, TryLockError};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -40,6 +41,11 @@ const FAILURE_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long when it is its own: it crashed, or got the words wrong. Trying it
 /// again may freeze the desktop that it draws, and only another driver helps.
 const FAULT_LASTS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// What is remembered from when a trial gets to the GPU until it ends.
+const UNFINISHED: &str =
+    "the trial of the GPU has not ended; `media-dictate warm-up --again` repeats it";
+/// How long, if it never does. Claude Code, for one, ends it when it is closed.
+const UNFINISHED_LASTS: Duration = Duration::from_secs(60 * 60);
 
 /// What to decode a model on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,12 +96,33 @@ impl Verdict {
         }
     }
 
+    /// For a trial on `device` that may never end: the GPU may take the desktop
+    /// down with it, or freeze the computer. But it is only at fault if the one
+    /// `before` did not end either, as anyone may cut a trial short.
+    fn unfinished(device: &str, before: Option<&Self>) -> Self {
+        let verdict = Self {
+            device: Some(device.to_string()),
+            ..Self::default()
+        };
+        let did_not_end = |before: &Self| before.problem.as_deref() == Some(UNFINISHED);
+        if before.is_some_and(|before| before.is_of(device) && did_not_end(before)) {
+            verdict.at_fault(UNFINISHED)
+        } else {
+            verdict.because(UNFINISHED)
+        }
+    }
+
+    fn is_of(&self, device: &str) -> bool {
+        self.device.as_deref() == Some(device)
+    }
+
     /// How long it stands.
     fn lasts(&self) -> Duration {
-        match (&self.problem, self.faulty) {
+        match (self.problem.as_deref(), self.faulty) {
             (None, _) => Duration::MAX,
-            (Some(_), false) => FAILURE_LASTS,
             (Some(_), true) => FAULT_LASTS,
+            (Some(UNFINISHED), false) => UNFINISHED_LASTS,
+            (Some(_), false) => FAILURE_LASTS,
         }
     }
 }
@@ -157,18 +184,24 @@ impl Records {
         if self.left_behind(model).is_some() {
             return None;
         }
-        let file = self.file(model, "json");
-        let written = std::fs::metadata(&file).ok()?.modified().ok()?;
-        let record: Record = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-        let same = record.version == env!("CARGO_PKG_VERSION")
-            && record.size == std::fs::metadata(model).ok()?.len();
-        let stale = written
-            .elapsed()
-            .is_ok_and(|age| age > record.verdict.lasts());
-        (same && !stale).then_some(record.verdict)
+        let verdict = self.last(model)?;
+        let file = std::fs::metadata(self.file(model, "json")).ok()?;
+        let age = file.modified().ok()?.elapsed();
+        let stale = age.is_ok_and(|age| age > verdict.lasts());
+        (!stale).then_some(verdict)
     }
 
-    /// Whole or not at all: another process may be reading it.
+    /// What came of the last trial, even if it was long ago.
+    fn last(&self, model: &Path) -> Option<Verdict> {
+        let file = std::fs::read(self.file(model, "json")).ok()?;
+        let record: Record = serde_json::from_slice(&file).ok()?;
+        let same = record.version == env!("CARGO_PKG_VERSION")
+            && record.size == std::fs::metadata(model).ok()?.len();
+        same.then_some(record.verdict)
+    }
+
+    /// Whole or not at all: another process may be reading it. And on the disk
+    /// before it returns: the GPU may freeze the computer next.
     fn write(&self, model: &Path, verdict: &Verdict) -> std::io::Result<()> {
         let record = Record {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -176,8 +209,13 @@ impl Records {
             verdict: verdict.clone(),
         };
         let partial = self.file(model, &format!("part-{}", std::process::id()));
-        std::fs::write(&partial, serde_json::to_vec(&record)?)?;
+        let mut file = File::create(&partial)?;
+        file.write_all(&serde_json::to_vec(&record)?)?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(partial, self.file(model, "json"))?;
+        // The name too, where a directory can be opened.
+        let _ = File::open(&self.dir).and_then(|dir| dir.sync_all());
         if let Some(mark) = self.left_behind(model) {
             let _ = std::fs::remove_file(mark);
         }
@@ -220,12 +258,34 @@ impl Records {
         let _lock = self.lock(model)?;
         let known = self.read(model).filter(|_| !again);
         let trial = Trial::start(model)?;
-        let verdict = judge(known.as_ref(), |limit| trial.next(limit));
+        let verdict = self.watch(model, known.as_ref(), |limit| trial.next(limit));
         // Before anyone knows: until its process ends, NVIDIA's driver keeps
         // what it compiled locked, and a dictation would compile it all again.
         drop(trial);
         self.settle(model, known.as_ref(), &verdict)?;
         Ok(verdict)
+    }
+
+    /// Judges a trial, and leaves written that it has not ended as soon as it
+    /// gets to a GPU that is not the `known` one. Or nothing would be if that
+    /// took this process down, and it would go the same way each time.
+    fn watch(
+        &self,
+        model: &Path,
+        known: Option<&Verdict>,
+        mut next: impl FnMut(Duration) -> Result<Step, Missing>,
+    ) -> Verdict {
+        let before = self.last(model);
+        judge(known, |limit| {
+            let step = next(limit);
+            if let Ok(Step::Device { name }) = &step
+                && !known.is_some_and(|known| known.is_of(name))
+            {
+                // If it cannot be written, neither can the verdict, which tells.
+                let _ = self.write(model, &Verdict::unfinished(name, before.as_ref()));
+            }
+            step
+        })
     }
 
     /// Remembers `verdict`, unless it is what was `known`: that keeps its date,
@@ -327,8 +387,7 @@ fn judge(
         match next(limit) {
             Ok(Step::NoGpu) => return verdict.because("no GPU was found"),
             Ok(Step::Device { name }) => {
-                let same = known.filter(|known| known.device.as_ref() == Some(&name));
-                if let Some(known) = same {
+                if let Some(known) = known.filter(|known| known.is_of(&name)) {
                     return known.clone();
                 }
                 verdict.device = Some(name);

@@ -217,6 +217,58 @@ fn test_a_failure_is_not_remembered_for_ever() {
     assert_eq!(chosen(&slow, 365), Choice::Cpu);
 }
 
+/// Follows a trial that takes the computer down after the GPU is known.
+fn freeze(records: &Records, model: &Path, device_name: &str) -> Verdict {
+    let known = records.read(model);
+    let mut steps = vec![device(device_name)].into_iter();
+    let _never_known = records.watch(model, known.as_ref(), |_| steps.next().ok_or(Missing::Gone));
+    records.last(model).unwrap()
+}
+
+#[test]
+fn test_a_trial_that_never_ends_is_not_repeated_each_time() {
+    let (_dir, records, model) = records();
+    let once = freeze(&records, &model, "Radeon");
+    assert_eq!(records.choose(&model), Choice::Cpu);
+    assert!(
+        once.to_string()
+            .starts_with("CPU: the trial of the GPU has")
+    );
+    // Someone may have cut it short.
+    assert_eq!(once.lasts(), UNFINISHED_LASTS);
+    // Another GPU has nothing to do with that.
+    let other = freeze(&records, &model, "GeForce");
+    assert_eq!(other.lasts(), UNFINISHED_LASTS);
+
+    write_ago(&records, &model, &once, UNFINISHED_LASTS * 2);
+    assert_eq!(records.choose(&model), Choice::Untried);
+    let twice = freeze(&records, &model, "Radeon");
+    assert_eq!(twice.lasts(), FAULT_LASTS);
+    assert_eq!(records.choose(&model), Choice::Cpu);
+}
+
+#[test]
+fn test_a_trial_that_ends_leaves_only_what_came_of_it() {
+    let (_dir, records, model) = records();
+    let watch = |steps: Vec<Step>, meanwhile: Choice| {
+        let known = records.read(&model);
+        let mut steps = steps.into_iter();
+        let verdict = records.watch(&model, known.as_ref(), |_| {
+            if steps.len() < 4 {
+                assert_eq!(records.choose(&model), meanwhile);
+            }
+            steps.next().ok_or(Missing::Gone)
+        });
+        records.settle(&model, known.as_ref(), &verdict).unwrap();
+    };
+    watch(whole_trial(0.09, 0.34), Choice::Cpu);
+    let gpu = Choice::Gpu("Radeon".into());
+    assert_eq!(records.choose(&model), gpu);
+    // What is known of the same GPU stands all the time.
+    watch(whole_trial(0.09, 0.34), gpu.clone());
+    assert_eq!(records.choose(&model), gpu);
+}
+
 #[test]
 fn test_what_still_stands_keeps_its_date() {
     let (_dir, records, model) = records();

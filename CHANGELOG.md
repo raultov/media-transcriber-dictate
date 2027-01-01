@@ -17,6 +17,13 @@ All notable changes to this crate are documented here. The format follows
   as dictations already did, and as media-transcriber-mcp does now. A few words
   may differ, but the text is as good.
 
+### Fixed
+
+- **A GPU that takes the desktop or the whole computer down when it is tried was
+  tried again each time** OpenCode or Claude Code was opened, as nothing was left
+  written of it. Now it is tried only once more, an hour later at least, and then
+  each month.
+
 ## [0.6.3] - 2027-01-01
 
 ### Fixed
