@@ -13,9 +13,9 @@
 # into this runner's copy of dist-workspace.toml.
 #
 # The Vulkan toolchain (headers, loader, glslc) comes from conda-forge: the
-# release builds run on ubuntu-22.04 for glibc compatibility, which has no
-# glslc and too old Vulkan headers, and LunarG ships no Linux arm64 SDK. It is
-# installed into a private prefix that is exported as VULKAN_SDK, which
+# Linux builds run in an image of Ubuntu 22.04 for glibc compatibility, which
+# has no glslc and too old Vulkan headers, and LunarG ships no Linux arm64 SDK.
+# It is installed into a private prefix that is exported as VULKAN_SDK, which
 # CMake's FindVulkan reads.
 #
 # glslang and spirv-tools are pinned too: on Linux, conda's glslc loads them as

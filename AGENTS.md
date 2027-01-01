@@ -98,6 +98,8 @@ without explicit permission from the human. Work on a branch.
   `allow-dirty = ["ci"]` because `release.yml` is hand-edited (v-only tag
   trigger, `preflight`, `gates`): regenerate it with dist in a copy outside
   the workspace and reapply those edits. Then `cargo publish` by hand.
+  After touching any of those files, try them before a tag: `gh workflow run
+  release.yml` builds every target and publishes nothing.
 - **OpenCode plugin:** bump `plugins/opencode/package.json` and date its
   `CHANGELOG.md` section, run its typecheck, tests and
   `plugins/checks/check_opencode.py --package` on an `npm pack` tarball, then tag
