@@ -37,7 +37,12 @@ def transcribe(asked: argparse.Namespace) -> tuple[float, str]:
 
 def with_others(programs: int, asked: argparse.Namespace) -> tuple[list[float], set[str]]:
     """Its times, from the least to the most, and the texts, while that many programs run."""
-    others = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(programs)]
+    program, lower = "while True: pass", {}
+    if asked.below and sys.platform == "win32":
+        lower = {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS}
+    elif asked.below:
+        program = f"import os; os.nice(10)\n{program}"
+    others = [subprocess.Popen([sys.executable, "-c", program], **lower) for _ in range(programs)]
     try:
         tries = [transcribe(asked) for _ in range(asked.rounds)]
     finally:
@@ -54,6 +59,7 @@ def main() -> int:
     args.add_argument("--model", default="base")
     args.add_argument("--threads", type=int, help="by default, half of the processors")
     args.add_argument("--busy", default="0,50,75,100", help="programs to run, in %% of the processors; the first is the free CPU")
+    args.add_argument("--below", action="store_true", help="run them at a lower priority, to see what raising ours would give")
     args.add_argument("--rounds", type=int, default=5)
     args.add_argument("--limit", type=float, default=120, help="seconds to wait for each text")
     args.add_argument("--at-most", type=float, default=15)

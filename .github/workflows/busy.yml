@@ -8,6 +8,9 @@ on:
       against:
         description: Commit of media-transcriber-mcp whose whisper.cpp to compare with
         required: false
+      flags:
+        description: More arguments for voice-bench/busy.py, such as --below
+        required: false
 
 permissions:
   contents: read
@@ -15,6 +18,7 @@ permissions:
 env:
   GGML_NATIVE: "OFF"
   WHISPER_NATIVE: "OFF"
+  FLAGS: ${{ inputs.flags }}
 
 jobs:
   busy:
@@ -41,10 +45,10 @@ jobs:
           curl -fsSL -o speech.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.3/samples/jfk.wav
       # The runners have 3 or 4.
       - name: As many threads as processors
-        run: python3 voice-bench/busy.py --binary target/release/media-dictate --threads 4 speech.wav
+        run: python3 voice-bench/busy.py --binary target/release/media-dictate --threads 4 $FLAGS speech.wav
       - name: More threads than processors
         if: always()
-        run: python3 voice-bench/busy.py --binary target/release/media-dictate --threads 8 --busy 0,100 speech.wav
+        run: python3 voice-bench/busy.py --binary target/release/media-dictate --threads 8 --busy 0,100 $FLAGS speech.wav
       - name: The same with the other whisper.cpp
         if: always() && inputs.against != ''
         env:
