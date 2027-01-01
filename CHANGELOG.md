@@ -25,6 +25,10 @@ All notable changes to this crate are documented here. The format follows
   coming too: with 12 of 16 taken, each time took 6 s, so there were none, and now
   takes 0.5 s. The text does not change. What `cargo install` builds from crates.io
   does not have this, as it uses whisper.cpp as it is published.
+- **A GPU that failed was not tried again after a day**, as it should, if you
+  opened OpenCode or Claude Code meanwhile: that started the day over. So a
+  failure for lack of memory, for instance, left you on the CPU until the next
+  version.
 
 ### Added
 

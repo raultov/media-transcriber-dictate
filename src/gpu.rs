@@ -201,8 +201,22 @@ impl Records {
         // Before anyone knows: until its process ends, NVIDIA's driver keeps
         // what it compiled locked, and a dictation would compile it all again.
         drop(trial);
-        self.write(model, &verdict)?;
+        self.settle(model, known.as_ref(), &verdict)?;
         Ok(verdict)
+    }
+
+    /// Remembers `verdict`, unless it is what was `known`: that keeps its date,
+    /// or a failure would last for as long as the clients are opened every day.
+    fn settle(
+        &self,
+        model: &Path,
+        known: Option<&Verdict>,
+        verdict: &Verdict,
+    ) -> std::io::Result<()> {
+        if known == Some(verdict) {
+            return Ok(());
+        }
+        self.write(model, verdict)
     }
 }
 

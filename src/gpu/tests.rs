@@ -166,18 +166,22 @@ fn test_a_trial_is_remembered_for_this_version_and_file() {
     assert_eq!(records.read(&model), None);
 }
 
+/// Remembers `verdict` as if it had been written that long ago.
+fn write_ago(records: &Records, model: &Path, verdict: &Verdict, ago: Duration) {
+    records.write(model, verdict).unwrap();
+    let file = File::options()
+        .write(true)
+        .open(records.file(model, "json"))
+        .unwrap();
+    file.set_modified(std::time::SystemTime::now() - ago)
+        .unwrap();
+}
+
 #[test]
 fn test_a_failure_is_not_remembered_for_long() {
     let (_dir, records, model) = records();
-    let write_long_ago = |verdict: &Verdict| {
-        records.write(&model, verdict).unwrap();
-        let file = File::options()
-            .write(true)
-            .open(records.file(&model, "json"))
-            .unwrap();
-        let long_ago = std::time::SystemTime::now() - FAILURE_LASTS * 2;
-        file.set_modified(long_ago).unwrap();
-    };
+    let write_long_ago =
+        |verdict: &Verdict| write_ago(&records, &model, verdict, FAILURE_LASTS * 2);
     let failed = after(vec![device("Radeon")], Missing::Gone);
     records.write(&model, &failed).unwrap();
     assert_eq!(records.choose(&model), Choice::Cpu);
@@ -186,6 +190,28 @@ fn test_a_failure_is_not_remembered_for_long() {
     // One that is only slower stays so.
     write_long_ago(&after(whole_trial(1.2, 0.34), Missing::Gone));
     assert_eq!(records.choose(&model), Choice::Cpu);
+}
+
+#[test]
+fn test_what_still_stands_keeps_its_date() {
+    let (_dir, records, model) = records();
+    let failed = after(vec![device("Radeon")], Missing::Gone);
+    let written = || {
+        let file = records.file(&model, "json");
+        std::fs::metadata(file).unwrap().modified().unwrap()
+    };
+    write_ago(&records, &model, &failed, FAILURE_LASTS / 2);
+    let before = written();
+    // The client is opened again, with the same GPU.
+    let known = records.read(&model);
+    let again = judge_knowing(known.as_ref(), vec![device("Radeon")], Missing::Gone);
+    records.settle(&model, known.as_ref(), &again).unwrap();
+    assert_eq!(written(), before);
+    // And with another one.
+    let fast = after(whole_trial(0.09, 0.34), Missing::Gone);
+    records.settle(&model, known.as_ref(), &fast).unwrap();
+    assert!(written() > before);
+    assert_eq!(records.choose(&model), Choice::Gpu("Radeon".into()));
 }
 
 #[test]
