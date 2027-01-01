@@ -66,10 +66,11 @@ tempfile = "3.10.1"
 # Vulkan build opens the loader at run time instead of linking it, so it also
 # starts where there is none; a model that does not fit on the GPU is an error
 # and not the end of the process; the audio is not encoded again after detecting
-# its language; and Windows builds are optimized. It only applies to builds from
-# this repository: `cargo install` from crates.io uses the upstream crate.
+# its language; the text does not take forever while other programs use the CPU;
+# and Windows builds are optimized. It only applies to builds from this
+# repository: `cargo install` from crates.io uses the upstream crate.
 [patch.crates-io]
-whisper-rs-sys = { git = "https://github.com/raultov/media-transcriber-mcp", rev = "e2a01f96b95c214369142a6090bafc51380c8417" }
+whisper-rs-sys = { git = "https://github.com/raultov/media-transcriber-mcp", rev = "61f3ea90cb1766fa2d4d974d2a22b03d13dc254f" }
 
 # The profile that 'dist' builds the release binaries with. Inside the
 # media-transcriber/ development workspace the workspace's own copy applies.

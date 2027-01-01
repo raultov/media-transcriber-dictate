@@ -56,6 +56,12 @@ fn invalid_language_exits_4_before_reading_the_file() {
 }
 
 #[test]
+fn no_threads_to_transcribe_with_is_a_usage_error() {
+    let output = dictate(&["transcribe", "/no/such.wav", "--threads", "0"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
+#[test]
 fn wav_in_another_format_exits_4() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let wav = dir.path().join("cd.wav");

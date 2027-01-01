@@ -102,12 +102,18 @@ fn spoken_language(tag: &str) -> Result<Language, DictateError> {
     Ok(Language::detect(&codes)?.with_mother_tongue(codes[0])?)
 }
 
-/// Transcribes a 16 kHz mono 16-bit WAV file.
+/// Transcribes a 16 kHz mono 16-bit WAV file, on `threads` of the CPU if not
+/// on the usual ones.
 ///
 /// The cheap checks run first, so a bad option or file fails before the
 /// model is loaded. The text is the one `media-transcriber-mcp` returns.
-pub fn transcribe_file(wav_path: &Path, request: &Request<'_>) -> Result<Outcome, DictateError> {
-    let options = decode_options(request)?;
+pub fn transcribe_file(
+    wav_path: &Path,
+    request: &Request<'_>,
+    threads: Option<u16>,
+) -> Result<Outcome, DictateError> {
+    let mut options = decode_options(request)?;
+    options.threads = threads.unwrap_or(options.threads);
     let samples = wav::read_pcm16k_mono(wav_path)?;
     Prepared::with_options(options, request)?.run(samples, Vec::new())
 }
@@ -408,7 +414,7 @@ mod tests {
         // The model does not exist, but the language is checked first.
         let mut req = request("xx1");
         req.model = "/no/such/model.bin";
-        let err = transcribe_file(Path::new("/no/such.wav"), &req).unwrap_err();
+        let err = transcribe_file(Path::new("/no/such.wav"), &req, None).unwrap_err();
         assert_eq!(err.exit(), crate::error::Exit::InvalidInput);
         assert!(Prepared::new(&req).is_err_and(|e| e.exit() == crate::error::Exit::InvalidInput));
     }

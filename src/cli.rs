@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use media_transcriber_core::Backend;
+use media_transcriber_core::{Backend, MAX_THREADS};
 use serde::Serialize;
 
 use crate::audio::capture::Limits;
@@ -195,6 +195,9 @@ impl RecordArgs {
 pub struct TranscribeArgs {
     /// 16 kHz mono 16-bit PCM WAV file
     pub wav: PathBuf,
+    /// Threads on the CPU [default: half of the processors]
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=i64::from(MAX_THREADS)))]
+    pub threads: Option<u16>,
     #[command(flatten)]
     pub decode: DecodeArgs,
 }
@@ -317,7 +320,7 @@ fn record_command(args: &RecordArgs) -> Result<Exit, DictateError> {
 /// on the arguments.
 fn transcribe_command(args: &TranscribeArgs) -> Result<Exit, DictateError> {
     let settings = Config::default().resolve(&args.decode.overrides());
-    let outcome = transcribe::transcribe_file(&args.wav, &settings.request())?;
+    let outcome = transcribe::transcribe_file(&args.wav, &settings.request(), args.threads)?;
     report(&outcome, args.decode.output)
 }
 

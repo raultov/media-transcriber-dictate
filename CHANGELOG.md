@@ -4,6 +4,32 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **On the CPU, a dictation no longer takes forever while other programs use
+  it**, such as a build. The threads of whisper.cpp wait for each other thousands
+  of times, and they kept their processors meanwhile, even from the one they
+  waited for. This is how long 9 s of speech take with `base` on 8 cores:
+
+  | Processors taken up | 0.6.2 | Now |
+  |---|---|---|
+  | None | 0.3 s | 0.3 s |
+  | 12 of 16 | 15 to over 40 s | 1 s |
+  | 16 of 16 | 8 to 14 s | 1.5 s |
+  | 16 of 16, by a build | 9 to over 30 s | 2 s |
+
+  The words shown while you speak keep coming too: with 12 taken, each time took
+  6 s, so there were none, and now takes 0.5 s. The text does not change. What
+  `cargo install` builds from crates.io does not have this, as it uses whisper.cpp
+  as it is published.
+
+### Added
+
+- `transcribe --threads`, hidden, and `voice-bench/busy.py`, in the repository, to
+  measure that on any machine.
+
 ## [0.6.2] - 2026-12-30
 
 ### Fixed

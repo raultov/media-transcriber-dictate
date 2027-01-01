@@ -1,0 +1,55 @@
+name: Busy CPU
+
+# By hand, after a change in how the threads of whisper.cpp wait for each other.
+# They do it in another way on each system, and no test in CI transcribes.
+on:
+  workflow_dispatch:
+    inputs:
+      against:
+        description: Commit of media-transcriber-mcp whose whisper.cpp to compare with
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  GGML_NATIVE: "OFF"
+  WHISPER_NATIVE: "OFF"
+
+jobs:
+  busy:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: ALSA headers, for cpal
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Build
+        run: cargo build --release --locked
+      - name: Models and a recording
+        run: |
+          target/release/media-dictate models download base
+          target/release/media-dictate models download vad
+          curl -fsSL -o speech.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.3/samples/jfk.wav
+      # The runners have 3 or 4.
+      - name: As many threads as processors
+        run: python3 voice-bench/busy.py --binary target/release/media-dictate --threads 4 speech.wav
+      - name: More threads than processors
+        if: always()
+        run: python3 voice-bench/busy.py --binary target/release/media-dictate --threads 8 --busy 0,100 speech.wav
+      - name: The same with the other whisper.cpp
+        if: always() && inputs.against != ''
+        env:
+          AGAINST: ${{ inputs.against }}
+        run: |
+          cargo build --release --target-dir other --config \
+            "patch.crates-io.whisper-rs-sys={git='https://github.com/raultov/media-transcriber-mcp', rev='$AGAINST'}"
+          python3 voice-bench/busy.py --binary other/release/media-dictate --threads 4 --rounds 3 speech.wav || true

@@ -388,7 +388,9 @@ transcribes it and a message says so. `gpu = false` in the settings turns the
 GPU off.
 
 `cargo install` builds for the CPU only, unless you add `--features vulkan`,
-`metal` or `cuda`, which need the SDK of each to build.
+`metal` or `cuda`, which need the SDK of each to build. It also uses whisper.cpp
+as it is published, without our patches: while other programs take the CPU up,
+such as a build, a text that takes 1 s may then take half a minute.
 
 ## Settings
 
@@ -517,6 +519,13 @@ another language, and if more words are wrong than the first time it ran, or tha
 the last time it ran with `--keep`. A folder of somebody else has the languages
 they speak in a file `languages`, the mother tongue first; for yours, your
 settings count.
+
+`voice-bench/busy.py` times any recording on the CPU while other programs take it
+up. The workflow *Busy CPU*, started by hand, runs it on Linux, macOS and Windows:
+
+```bash
+python3 voice-bench/busy.py --binary target/release/media-dictate recording.wav
+```
 
 Locally this repository usually sits in a `media-transcriber/` Cargo
 workspace next to media-transcriber-core; see `AGENTS.md`.
