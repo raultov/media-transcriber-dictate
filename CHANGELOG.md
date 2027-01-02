@@ -8,6 +8,14 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- **What you say is no longer lost when the memory of the GPU runs out while you
+  speak**, because a local LLM or a game takes it. `media-dictate` died, and the
+  text with it. Now the CPU transcribes it. It did not even start with the GPU
+  full to the last 10 MiB, and now it does.
+- **Dictations go back to the GPU once there is room for the model.** After
+  something else took its memory, they stayed on the CPU until 10 minutes went by
+  without any, however much was free: with `large-v3-turbo-q5_0`, a sentence went
+  on taking 9 to 13 s instead of 0.3.
 - **A GPU whose memory is taken while it is tried is tried again after a day.**
   The CPU did the work then, but its time passed for that of the GPU. If it was
   the longer one, the GPU was not used until the next version.

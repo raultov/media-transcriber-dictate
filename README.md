@@ -386,8 +386,8 @@ until it ends.
 
 `media-dictate doctor` says whether the GPU is used, and why. If it fails during
 a dictation, or something else has its memory, such as a local LLM, the CPU
-transcribes it and a message says so. `gpu = false` in the settings turns the
-GPU off.
+transcribes it and a message says so. Once there is room again, the next dictation
+goes back to the GPU. `gpu = false` in the settings turns the GPU off.
 
 `cargo install` builds for the CPU only, unless you add `--features vulkan`,
 `metal` or `cuda`, which need the SDK of each to build. It also uses whisper.cpp
