@@ -40,7 +40,7 @@ pub enum Step {
     Device {
         name: String,
     },
-    /// The GPU could not load the model.
+    /// The GPU could not load the model, or had no memory to go on with it.
     Failed {
         why: String,
     },
@@ -171,18 +171,16 @@ pub fn run(model: &Path, out: &mut impl Write) -> Result<(), DictateError> {
     if let Some(why) = failure {
         return tell(out, &Step::Failed { why });
     }
-    // All that a dictation does. Its words start with little speech, whose
-    // language is detected.
-    transcribe(&mut engine, &model, &clip)?;
-    tell(out, &Step::Compiled)?;
-    let detect = Language::detect(&["en", "es"])?;
-    let words = PreviewOptions::new(detect, media_transcriber_core::default_threads());
-    for speech in [&clip[..FIRST_WORDS], &clip[..]] {
-        let speech = Pcm16kMono::try_new(speech)?;
-        engine.preview(&model, speech, &words, &std::sync::Arc::default())?;
-        tell(out, &Step::Compiled)?;
+    let heard = dictate(&mut engine, &model, &clip, out);
+    if heard.is_err() {
+        // If there is no memory for it, this takes it to the CPU.
+        engine.load(&model)?;
     }
-    let (secs, text) = transcribe(&mut engine, &model, &clip)?;
+    if !engine.gpu().uses_gpu() {
+        let why = "something else took the memory of the GPU while it was tried";
+        return tell(out, &Step::Failed { why: why.into() });
+    }
+    let (secs, text) = heard?;
     drop(engine);
     tell(out, &Step::Gpu { secs, text })?;
 
@@ -194,6 +192,27 @@ pub fn run(model: &Path, out: &mut impl Write) -> Result<(), DictateError> {
     tell(out, &Step::CpuReady)?;
     let (secs, _) = transcribe(&mut engine, &model, &clip)?;
     tell(out, &Step::Cpu { secs })
+}
+
+/// All that a dictation does, and then its text once more: what it says and
+/// how long it takes.
+fn dictate(
+    engine: &mut Engine,
+    model: &ModelSpec,
+    clip: &[f32],
+    out: &mut impl Write,
+) -> Result<(f64, String), DictateError> {
+    transcribe(engine, model, clip)?;
+    tell(out, &Step::Compiled)?;
+    // Its words start with little speech, whose language is detected.
+    let detect = Language::detect(&["en", "es"])?;
+    let words = PreviewOptions::new(detect, media_transcriber_core::default_threads());
+    for speech in [&clip[..FIRST_WORDS], clip] {
+        let speech = Pcm16kMono::try_new(speech)?;
+        engine.preview(model, speech, &words, &std::sync::Arc::default())?;
+        tell(out, &Step::Compiled)?;
+    }
+    transcribe(engine, model, clip)
 }
 
 fn tell(out: &mut impl Write, step: &Step) -> Result<(), DictateError> {

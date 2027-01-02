@@ -4,6 +4,14 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **A GPU whose memory is taken while it is tried is tried again after a day.**
+  The CPU did the work then, but its time passed for that of the GPU. If it was
+  the longer one, the GPU was not used until the next version.
+
 ## [0.6.4] - 2027-01-01
 
 ### Changed
