@@ -59,18 +59,22 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 # Termination signals cancel a recording while the terminal is raw.
 signal-hook = "0.3.18"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Keeps the audio in memory out of crash reports. crossterm brings it anyway.
+rustix = { version = "1.1.4", features = ["process"] }
+
 [dev-dependencies]
 tempfile = "3.10.1"
 
 # whisper.cpp as media-transcriber-mcp patches it (its vendor/README.md). A
 # Vulkan build opens the loader at run time instead of linking it, so it also
-# starts where there is none; a model that does not fit on the GPU is an error
-# and not the end of the process; the audio is not encoded again after detecting
+# starts where there is none; too little memory on the GPU is an error and not
+# the end of the process; the audio is not encoded again after detecting
 # its language; the text does not take forever while other programs use the CPU;
 # and Windows builds are optimized. It only applies to builds from this
 # repository: `cargo install` from crates.io uses the upstream crate.
 [patch.crates-io]
-whisper-rs-sys = { git = "https://github.com/raultov/media-transcriber-mcp", rev = "61f3ea90cb1766fa2d4d974d2a22b03d13dc254f" }
+whisper-rs-sys = { git = "https://github.com/raultov/media-transcriber-mcp", rev = "e9015b331477cb5b7bdaed8afd783487653f371e" }
 
 # The profile that 'dist' builds the release binaries with. Inside the
 # media-transcriber/ development workspace the workspace's own copy applies.

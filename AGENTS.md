@@ -10,7 +10,8 @@ repository, in `media-transcriber/Plan_media-transcriber-dictate.md`.
   model downloads during a dictation. The only network access is the
   explicit `models download`, through `curl`, verified by SHA-256. `strace -f -e trace=network` on a run
   must show no `AF_INET` or `AF_INET6` socket: only local `AF_UNIX` ones,
-  to the audio server (PipeWire, PulseAudio) and D-Bus.
+  to the audio server (PipeWire, PulseAudio) and D-Bus. Nor does it reach the
+  disk: `src/crash.rs` keeps it out of what Linux saves of a crash.
 - **stdout is the result only**: the text, or one JSON object. Status and
   warnings go to stderr. Exit codes are part of the contract (README).
   `serve` writes only protocol lines (`docs/serve-protocol.md`); a change

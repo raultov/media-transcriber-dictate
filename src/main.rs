@@ -4,6 +4,7 @@
 mod audio;
 mod cli;
 mod config;
+mod crash;
 mod doctor;
 mod draft;
 mod error;
@@ -19,5 +20,6 @@ mod transcribe;
 use clap::Parser;
 
 fn main() -> std::process::ExitCode {
+    crash::keep_memory_out_of_reports();
     cli::run(cli::Cli::parse())
 }

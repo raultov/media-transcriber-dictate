@@ -11,6 +11,9 @@ All notable changes to this crate are documented here. The format follows
 - **A GPU whose memory is taken while it is tried is tried again after a day.**
   The CPU did the work then, but its time passed for that of the GPU. If it was
   the longer one, the GPU was not used until the next version.
+- **A crash leaves no audio behind.** Most Linux systems save the memory of a
+  program that crashes, and Ubuntu may send it to its servers. That of
+  `media-dictate` is now kept out.
 
 ## [0.6.4] - 2027-01-01
 

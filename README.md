@@ -237,10 +237,11 @@ says which input is open. The terminal is always restored, also when the
 recording is killed with `SIGTERM`, `SIGHUP` or `SIGINT`, which cancel it.
 
 The audio only lives in memory, converted to 16 kHz mono as it arrives, and
-is dropped after the transcription: no audio file is written. A bad option
-or a missing model fails before the microphone opens. If half a second of
-audio or more is lost while recording, or the input fails, what was heard is
-transcribed, and a warning says so.
+is dropped after the transcription: no audio file is written. Nor is it in the
+reports that Linux systems make of a program that crashes. A bad option or a
+missing model fails before the microphone opens. If half a second of audio or
+more is lost while recording, or the input fails, what was heard is transcribed,
+and a warning says so.
 
 On Linux the default input is ALSA's `default`, which PipeWire or
 PulseAudio route to the input chosen in the system settings. If that input

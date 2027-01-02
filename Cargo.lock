@@ -722,6 +722,7 @@ dependencies = [
  "media-transcriber-core",
  "ringbuf",
  "rubato",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -1627,7 +1628,7 @@ dependencies = [
 [[package]]
 name = "whisper-rs-sys"
 version = "0.15.0"
-source = "git+https://github.com/raultov/media-transcriber-mcp?rev=61f3ea90cb1766fa2d4d974d2a22b03d13dc254f#61f3ea90cb1766fa2d4d974d2a22b03d13dc254f"
+source = "git+https://github.com/raultov/media-transcriber-mcp?rev=e9015b331477cb5b7bdaed8afd783487653f371e#e9015b331477cb5b7bdaed8afd783487653f371e"
 dependencies = [
  "bindgen",
  "cfg-if",
