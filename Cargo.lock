@@ -1628,7 +1628,7 @@ dependencies = [
 [[package]]
 name = "whisper-rs-sys"
 version = "0.15.0"
-source = "git+https://github.com/raultov/media-transcriber-mcp?rev=e9015b331477cb5b7bdaed8afd783487653f371e#e9015b331477cb5b7bdaed8afd783487653f371e"
+source = "git+https://github.com/raultov/media-transcriber-mcp?rev=a39f90e0d373e46548a492bb48ce9831874a4355#a39f90e0d373e46548a492bb48ce9831874a4355"
 dependencies = [
  "bindgen",
  "cfg-if",

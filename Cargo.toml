@@ -74,7 +74,7 @@ tempfile = "3.10.1"
 # and Windows builds are optimized. It only applies to builds from this
 # repository: `cargo install` from crates.io uses the upstream crate.
 [patch.crates-io]
-whisper-rs-sys = { git = "https://github.com/raultov/media-transcriber-mcp", rev = "e9015b331477cb5b7bdaed8afd783487653f371e" }
+whisper-rs-sys = { git = "https://github.com/raultov/media-transcriber-mcp", rev = "a39f90e0d373e46548a492bb48ce9831874a4355" }
 
 # The profile that 'dist' builds the release binaries with. Inside the
 # media-transcriber/ development workspace the workspace's own copy applies.
